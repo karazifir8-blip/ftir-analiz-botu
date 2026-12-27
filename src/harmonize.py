@@ -24,9 +24,13 @@ from src.open_loaders import (
     COMMON_LONG_COLUMNS,
     OpenSpectrumRecord,
     load_flopp_dataset,
+    load_ftir_plastics_dataset,
     load_infra_art_dataset,
     load_latvian_herbal_dataset,
+    load_mnhn_dataset,
+    load_nist_ir_dataset,
     load_openspecy_dataset,
+    load_qib_dataset,
     load_rruff_dataset,
     load_swgdrug_dataset,
 )
@@ -380,11 +384,54 @@ def classify_v2_material(rec: OpenSpectrumRecord) -> tuple[str, str]:
     if rec.source == "SWGDRUG":
         return "Organic_Pharma", "Organic_Pharma"
 
+    if rec.source == "NIST_IR":
+        return "Organic_Pharma", "Organic_Pharma"
+
     if rec.source == "FLOPP":
+        return "Polymer_Plastic", "Polymer_Plastic"
+
+    if rec.source == "FTIR_PLASTICS":
         return "Polymer_Plastic", "Polymer_Plastic"
 
     if rec.source == "LATVIAN_HERBAL":
         return "Natural_Herbal", "Natural_Herbal_Paint"
+
+    if rec.source == "QIB_FOOD":
+        return "Natural_Herbal_Paint", "Natural_Herbal_Paint"
+
+    if rec.source == "MNHN":
+        desc = rec.description or ""
+        lbl_low = rec.label.lower()
+        # Extract structured fields from MNHN_CAT=...|CLASSE=...|SUBCLASS=...|MOLFORM=...
+        parts_map: dict[str, str] = {}
+        for tok in desc.split("|"):
+            if "=" in tok:
+                k, v = tok.split("=", 1)
+                parts_map[k.strip()] = v.strip()
+        mcat = parts_map.get("MNHN_CAT", "").upper()
+        subclass = parts_map.get("SUBCLASS", "").lower()
+
+        if any(p in lbl_low for p in ("consolidant", "butvar", "mowilith", "mowital", "paraloid", "resin-epoxy", "epoxy")):
+            return "Polymer_Plastic", "Polymer_Plastic"
+        if mcat == "ORG" or "amber" in lbl_low:
+            return "Natural_Herbal_Paint", "Natural_Herbal_Paint"
+        if any(p in lbl_low for p in ("winsor", "winson", "prussie")):
+            return "Organic_or_Paint", "Natural_Herbal_Paint"
+        if mcat == "GEOL":
+            return "Rock_Mixture", "Inorganic"
+
+        # Pure MNHN Mineral -> map Strunz Mineral Subclass cleanly to 5 pure inorganic classes
+        if "silicate" in subclass or lbl_low in {"jade", "diopside", "lechatelierite", "lussatite"}:
+            return "Silicate", "Inorganic"
+        if "carbonate" in subclass:
+            return "Carbonate", "Inorganic"
+        if "sulfate" in subclass or "sulphate" in subclass or lbl_low == "antlerite":
+            return "Sulfate", "Inorganic"
+        if "phosphate" in subclass or lbl_low == "chalcosiderite":
+            return "Phosphate", "Inorganic"
+        if "oxyde" in subclass or "oxide" in subclass or "hydroxy" in subclass:
+            return "Oxide_Hydroxide", "Inorganic"
+        return "Other_Inorganic", "Inorganic"
 
     if rec.source == "OPEN_SPECY":
         text = f"{rec.label} {rec.chemical_info} {rec.description}".lower()
@@ -536,10 +583,145 @@ def harmonize_open_v2_datasets(
     return report
 
 
+def harmonize_open_v3_datasets(
+    config: dict[str, Any] | None = None,
+    project_root: Path | None = None,
+) -> dict[str, Any]:
+    """Harmonize all open FTIR datasets (v2 + MNHN + FTIR-Plastics + QIB + NIST) into ``open_harmonized_v3_wide.csv``."""
+    root = project_root or get_project_root()
+    cfg = config or load_config(root / "config.yaml")
+    set_seed(int(cfg.get("seed", 42)))
+
+    open_dir = resolve_path(cfg["paths"]["raw_open_dir"], root)
+    extra_dir = open_dir / "extra"
+    processed_dir = resolve_path(cfg["paths"]["processed_dir"], root)
+    processed_dir.mkdir(parents=True, exist_ok=True)
+
+    open_cfg = cfg["open_ftir"]
+    rruff_dir = open_dir / open_cfg["rruff_subdir"]
+    ia_dir = open_dir / open_cfg["infra_art_subdir"]
+
+    grid_min = float(open_cfg["grid_min_cm1"])
+    grid_max = float(open_cfg["grid_max_cm1"])
+    grid_step = float(open_cfg["grid_step_cm1"])
+    rruff_cutoff = float(open_cfg["rruff_max_intensity_cutoff"])
+    target_grid = build_common_wavenumber_grid(grid_min, grid_max, grid_step)
+    wn_cols = [f"wn_{val:g}" for val in target_grid]
+
+    all_records: list[OpenSpectrumRecord] = []
+    all_records.extend(load_rruff_dataset(rruff_dir))
+    all_records.extend(load_infra_art_dataset(ia_dir))
+    if (extra_dir / "swgdrug").exists():
+        all_records.extend(load_swgdrug_dataset(extra_dir / "swgdrug"))
+    if (extra_dir / "flopp").exists():
+        all_records.extend(load_flopp_dataset(extra_dir / "flopp"))
+    if (extra_dir / "openspecy").exists():
+        all_records.extend(load_openspecy_dataset(extra_dir / "openspecy"))
+    if (extra_dir / "latvian_herbal").exists():
+        all_records.extend(load_latvian_herbal_dataset(extra_dir / "latvian_herbal"))
+    if (extra_dir / "mnhn").exists():
+        all_records.extend(load_mnhn_dataset(extra_dir / "mnhn"))
+    if (extra_dir / "ftir_plastics").exists():
+        all_records.extend(load_ftir_plastics_dataset(extra_dir / "ftir_plastics", max_per_polymer=40))
+    if (extra_dir / "qib_chemometrics").exists():
+        all_records.extend(load_qib_dataset(extra_dir / "qib_chemometrics"))
+    if (extra_dir / "nist_ir").exists():
+        all_records.extend(load_nist_ir_dataset(extra_dir / "nist_ir"))
+
+    excluded: list[dict[str, Any]] = []
+    wide_rows: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    for rec in all_records:
+        if rec.source == "OWN_TUBITAK_2209A":
+            continue
+        if rec.record_id in seen_ids:
+            excluded.append({"id": rec.record_id, "source": rec.source, "reason": "duplicate_id"})
+            continue
+        seen_ids.add(rec.record_id)
+
+        x_min = float(rec.wavenumbers.min())
+        x_max = float(rec.wavenumbers.max())
+        y_max = float(rec.intensities.max())
+
+        if rec.source in {"RRUFF", "INFRA-ART"}:
+            if x_min > grid_min or x_max < grid_max:
+                excluded.append({"id": rec.record_id, "source": rec.source, "reason": "coverage_gap"})
+                continue
+        else:
+            max_lo = 675.0 if rec.source == "NIST_IR" else 665.0
+            if x_min > max_lo or x_max < 3750.0:
+                excluded.append({"id": rec.record_id, "source": rec.source, "reason": f"coverage_gap ({x_min:.1f}-{x_max:.1f})"})
+                continue
+
+        if (
+            rec.source in {"INFRA-ART", "FLOPP", "FTIR_PLASTICS"}
+            or (rec.source == "LATVIAN_HERBAL" and y_max > 5.0)
+            or ("TRANSMIT" in (rec.y_unit or "").upper() or "%T" in (rec.y_unit or "").upper())
+        ):
+            y_abs = transmittance_to_absorbance(rec.intensities)
+        else:
+            if y_max > rruff_cutoff:
+                excluded.append({"id": rec.record_id, "source": rec.source, "reason": f"scale_outlier (y_max={y_max:.2f})"})
+                continue
+            y_abs = rec.intensities
+
+        y_grid = np.interp(target_grid, rec.wavenumbers, y_abs)
+        if np.isnan(y_grid).any() or np.isinf(y_grid).any() or float(np.ptp(y_grid)) < 1e-4:
+            excluded.append({"id": rec.record_id, "source": rec.source, "reason": "invalid_or_flat_spectrum"})
+            continue
+
+        chem_class, material_superclass = classify_v2_material(rec)
+        group_id = make_harmonized_group_id(rec.source, rec.label)
+
+        row: dict[str, Any] = {
+            "id": rec.record_id,
+            "sample_id": rec.sample_id,
+            "label": rec.label,
+            "chem_class": chem_class,
+            "material_superclass": material_superclass,
+            "group_id": group_id,
+            "technique": rec.technique,
+            "instrument": rec.instrument,
+            "source": rec.source,
+            "supplier_or_locality": rec.supplier_or_locality,
+            "chemical_info": rec.chemical_info,
+        }
+        for col_name, val in zip(wn_cols, y_grid):
+            row[col_name] = float(val)
+        wide_rows.append(row)
+
+    wide_df = pd.DataFrame(wide_rows)
+    out_csv = processed_dir / "open_harmonized_v3_wide.csv"
+    wide_df.to_csv(out_csv, index=False, encoding="utf-8-sig")
+
+    report = {
+        "n_raw_loaded": len(all_records),
+        "n_harmonized_total": int(len(wide_df)),
+        "n_harmonized_by_source": wide_df["source"].value_counts().to_dict(),
+        "n_harmonized_by_superclass": wide_df["material_superclass"].value_counts().to_dict(),
+        "n_excluded": len(excluded),
+        "excluded_by_source": pd.DataFrame(excluded)["source"].value_counts().to_dict() if excluded else {},
+        "wavenumber_grid": {
+            "min_cm1": float(target_grid.min()),
+            "max_cm1": float(target_grid.max()),
+            "step_cm1": grid_step,
+            "n_features": int(len(target_grid)),
+        },
+        "total_nan_count": int(wide_df[wn_cols].isna().sum().sum()),
+        "own_ftir_excluded_from_training": True,
+    }
+    report_path = processed_dir / "open_harmonization_v3_report.json"
+    report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    return report
+
+
 if __name__ == "__main__":
     import sys
 
-    if "--v2" in sys.argv:
+    if "--v3" in sys.argv:
+        out = harmonize_open_v3_datasets()
+    elif "--v2" in sys.argv:
         out = harmonize_open_v2_datasets()
     else:
         out = harmonize_open_datasets(export_long_csv=True)

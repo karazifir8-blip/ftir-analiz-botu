@@ -1052,7 +1052,7 @@ class FTIRAnalyzer:
 
         npz = np.load(m_dir / "reference_library.npz")
         self.wn_axis: np.ndarray = npz["wn_axis"].astype(np.float64)
-        self.X_ref_unit: np.ndarray = npz["X_ref_unit"].astype(np.float64)
+        self.X_ref_unit: np.ndarray = npz["X_ref_unit"].astype(np.float32)
 
         with (m_dir / "reference_meta.json").open("r", encoding="utf-8") as fh:
             self.meta_payload = json.load(fh)
@@ -1090,7 +1090,7 @@ class FTIRAnalyzer:
     def _find_top_dedup_matches(self, snv_1d: np.ndarray, top_k: int = 3) -> list[dict[str, Any]]:
         """Find top-k distinct mineral/material matches by cosine similarity on ALS+SNV."""
         q_norm = float(np.linalg.norm(snv_1d, ord=2))
-        q_unit = snv_1d / max(q_norm, 1e-12)
+        q_unit = (snv_1d / max(q_norm, 1e-12)).astype(np.float32)
         sims = self.X_ref_unit @ q_unit
         sorted_idx = np.argsort(sims)[::-1]
 
@@ -1146,6 +1146,33 @@ class FTIRAnalyzer:
         disp_trans = _abs_to_transmittance_pct(disp_raw)
         peaks, broad_bands = _extract_peaks(disp_wn, disp_raw, disp_als)
 
+        # Deterministic moisture & CO2 diagnostics on native spectrum
+        co2_mask = (disp_wn >= self.co2_low) & (disp_wn <= self.co2_high)
+        has_co2_band = False
+        co2_prom = 0.0
+        if np.any(co2_mask):
+            left_idx = max(0, int(np.where(co2_mask)[0][0]) - 1)
+            right_idx = min(len(disp_wn) - 1, int(np.where(co2_mask)[0][-1]) + 1)
+            if right_idx > left_idx:
+                co2_interp = np.interp(
+                    disp_wn[co2_mask],
+                    [disp_wn[left_idx], disp_wn[right_idx]],
+                    [disp_raw[left_idx], disp_raw[right_idx]],
+                )
+                co2_prom = float(np.max(np.abs(disp_raw[co2_mask] - co2_interp)))
+                raw_span = max(float(np.ptp(disp_raw)), 1e-6)
+                has_co2_band = co2_prom >= max(0.015, 0.03 * raw_span)
+
+        main_peak = max(peaks, key=lambda p: p["relative_strength_pct"], default=None)
+        diagnostics = {
+            "n_peaks": len(peaks),
+            "main_peak_cm1": main_peak["wavenumber_cm1"] if main_peak else None,
+            "has_moisture_oh": len(broad_bands) > 0,
+            "moisture_peak_cm1": broad_bands[0]["wavenumber_cm1"] if broad_bands else None,
+            "has_co2_band": has_co2_band,
+            "co2_prominence": round(co2_prom, 4),
+        }
+
         # 2. Harmonized 452-3800 cm^-1 grid for ML models & cosine library search
         y_grid = np.interp(self.wn_axis, parsed.wavenumbers, parsed.absorbance)[None, :]
         y_co2 = self._co2.transform(y_grid)
@@ -1180,10 +1207,10 @@ class FTIRAnalyzer:
             and top1_class != inorg_pred
         )
         conflict_warning = (
-            f"Bant çakışması / sınıf dengesizliği uyarısı: ML alt sınıf tahmini ('{inorg_pred}') "
-            f"ile 1. kütüphane eşleşmesinin sınıfı ('{top1_class}') çelişiyor. Özellikle 900–1150 cm⁻¹ "
-            "bölgesinde Silicate / Phosphate / Sulfate bant örtüşmeleri ve eğitim setindeki sınıf dengesizliği "
-            "(Silicate: 621, Phosphate: 97) nedeniyle kütüphane eşleşmesi ile pikler birlikte değerlendirilmelidir."
+            f"Bant çakışması / sınıf dengesizliği uyarısı: Alt sınıf tahmini ('{inorg_pred}') "
+            f"ile 1. kütüphane eşleşmesinin sınıfı ('{top1_class}') farklıdır. Özellikle 900–1150 cm⁻¹ "
+            "bölgesinde Silikat / Fosfat / Sülfat bant örtüşmeleri ve eğitim setindeki sınıf dağılımı "
+            "(Silicate: 779, Phosphate: 131) nedeniyle kütüphane eşleşmesi ile pikler birlikte değerlendirilmelidir."
             if has_conflict
             else None
         )
@@ -1219,6 +1246,7 @@ class FTIRAnalyzer:
             },
             "peaks": peaks,
             "broad_bands": broad_bands,
+            "diagnostics": diagnostics,
             "predictions": {
                 "superclass": {
                     "predicted": super_pred,

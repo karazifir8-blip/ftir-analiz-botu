@@ -39,8 +39,8 @@ def test_health_endpoint() -> None:
     assert data["status"] == "ok"
     assert data["max_upload_mb"] == 5
     assert data["ai_rate_limit_per_min"] == 15
-    assert data["n_reference_spectra"] == 4200
-    assert data["n_inorganic_5class_spectra"] == 1142
+    assert data["n_reference_spectra"] == 5079
+    assert data["n_inorganic_5class_spectra"] == 1437
     assert set(data["superclass_classes"]) == {
         "Inorganic",
         "Natural_Herbal_Paint",
@@ -50,7 +50,17 @@ def test_health_endpoint() -> None:
     assert data["source_counts"]["SWGDRUG"] == 832
     assert data["source_counts"]["FLOPP"] == 381
     assert data["source_counts"]["OPEN_SPECY"] == 1088
+    assert data["source_counts"]["MNHN"] == 412
+    assert data["source_counts"]["FTIR_PLASTICS"] == 237
+    assert data["source_counts"]["NIST_IR"] == 210
+    assert data["source_counts"]["QIB_FOOD"] == 20
     assert data["own_ftir_excluded_from_training"] is True
+
+    # Ensure model artifacts stay compact (< 50 MB each) for Render Free & GitHub
+    models_dir = get_project_root() / "models"
+    for artifact in models_dir.iterdir():
+        if artifact.is_file():
+            assert artifact.stat().st_size < 50 * 1024 * 1024
 
 
 def test_analyze_real_cezno_and_son_urun_txt(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -814,10 +824,14 @@ def test_expanded_library_organic_broad_oh_ir_region_and_transmittance(
     assert len(trans_curve) == len(data["spectrum"]["wavenumbers_cm1"])
     assert min(trans_curve) < 50.0 and max(trans_curve) <= 105.0
 
-    # 4. Clean Gemini formatting rules & broad bands included without raw arrays
+    # 4. Clean Gemini formatting rules, %0.70 fix & broad bands included without raw arrays
     assert "broad_bands_3100_3650_cm1" in captured["contents"]
     assert "raw_transmittance_pct" not in captured["contents"]
     assert "LaTeX kodu" in captured["system_instruction"]
+    assert "%0.70" in captured["system_instruction"]
+    assert "diagnostics" in data
+    assert data["diagnostics"]["has_moisture_oh"] is True
+    assert data["diagnostics"]["main_peak_cm1"] is not None
 
 
 def test_upload_5mb_limit_and_ip_rate_limit() -> None:

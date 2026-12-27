@@ -1,8 +1,8 @@
 """Train and export production FTIR models and the expanded open reference index.
 
-Strictly trains ONLY on ``data/processed/open_harmonized_v2_wide.csv`` (or fallback
-``open_harmonized_wide.csv``). Own TÜBİTAK ``own_ftir`` / UV-Vis measurements are
-never included in training.
+Strictly trains ONLY on ``data/processed/open_harmonized_v3_wide.csv`` (or fallback
+``v2`` / ``open_harmonized_wide.csv``). Own TÜBİTAK ``own_ftir`` / UV-Vis measurements
+are never included in training.
 """
 
 from __future__ import annotations
@@ -61,8 +61,14 @@ def export_production_artifacts(
     models_dir = root / "models"
     models_dir.mkdir(parents=True, exist_ok=True)
 
+    open_csv_v3 = processed_dir / "open_harmonized_v3_wide.csv"
     open_csv_v2 = processed_dir / "open_harmonized_v2_wide.csv"
-    open_csv = open_csv_v2 if open_csv_v2.exists() else (processed_dir / "open_harmonized_wide.csv")
+    if open_csv_v3.exists():
+        open_csv = open_csv_v3
+    elif open_csv_v2.exists():
+        open_csv = open_csv_v2
+    else:
+        open_csv = processed_dir / "open_harmonized_wide.csv"
     df = pd.read_csv(open_csv)
     assert "OWN_TUBITAK_2209A" not in set(df["source"]), (
         "Scientific guard violated: own TÜBİTAK data must never be in training CSV"
@@ -88,6 +94,7 @@ def export_production_artifacts(
     for tr_idx, te_idx in cv_splitter.split(X_all, y_super, groups_all):
         rf_cv = RandomForestClassifier(
             n_estimators=150,
+            min_samples_leaf=2,
             class_weight="balanced",
             random_state=seed,
             n_jobs=-1,
@@ -107,7 +114,8 @@ def export_production_artifacts(
     }
 
     rf_super = RandomForestClassifier(
-        n_estimators=int(cfg.get("modeling", {}).get("rf_n_estimators", 300)),
+        n_estimators=220,
+        min_samples_leaf=2,
         class_weight="balanced",
         random_state=seed,
         n_jobs=-1,
@@ -122,7 +130,8 @@ def export_production_artifacts(
     y_inorg = df.loc[inorg_mask, "chem_class"].to_numpy()
 
     rf_inorg = RandomForestClassifier(
-        n_estimators=int(cfg.get("modeling", {}).get("rf_n_estimators", 300)),
+        n_estimators=220,
+        min_samples_leaf=2,
         class_weight="balanced",
         random_state=seed,
         n_jobs=-1,
@@ -135,7 +144,7 @@ def export_production_artifacts(
     joblib.dump(pipe_super, super_path, compress=3)
     joblib.dump(pipe_inorg, inorg_path, compress=3)
 
-    # Save reference library (.npz + metadata JSON)
+    # Save compact reference library (float32 unit vectors + compressed npz keeps size < 50 MB and RAM low)
     norms = np.linalg.norm(X_all_als_snv, ord=2, axis=1, keepdims=True)
     norms = np.where(norms > 1e-12, norms, 1.0)
     X_ref_unit = (X_all_als_snv / norms).astype(np.float32)
@@ -144,7 +153,6 @@ def export_production_artifacts(
     np.savez_compressed(
         npz_path,
         wn_axis=wn_axis.astype(np.float64),
-        X_als_snv=X_all_als_snv.astype(np.float32),
         X_ref_unit=X_ref_unit,
     )
 

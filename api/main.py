@@ -112,7 +112,9 @@ CLEAN_FORMATTING_RULE = (
     "- BİÇİMLENDİRME KURALI: Asla ham LaTeX kodu ($\\text{C=O}$, $\\Delta\\tilde{\\nu}$, $...$ veya "
     "\\mathrm{...}) ya da ham JSON değişken/alan adı (is_ood, max_cosine_similarity, class_conflict, "
     "has_conflict, audience_mode, broad_bands, sample_note vb.) yazma. Doğrudan temiz Unicode "
-    "kimya yazımı (C=O, O–H, N–H, PO₄³⁻, CO₂, Δν̃, cm⁻¹) ve doğal Türkçe ifadeler kullan."
+    "kimya yazımı (C=O, O–H, N–H, PO₄³⁻, CO₂, Δν̃, cm⁻¹) ve doğal Türkçe ifadeler kullan.\n"
+    "- ORAN VE EŞİK YAZIMI: Eşikleri ve oranları yazarken asla '%0.70' veya '%0.58' gibi hatalı "
+    "yazım kullanma; tutarlı biçimde ya yüzde olarak '%70' / '%58' ya da ondalık skor olarak '0.70' / '0.58' yaz."
 )
 
 GEMINI_ANALYZE_SYSTEM_PROMPT = (
