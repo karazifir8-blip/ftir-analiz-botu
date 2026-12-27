@@ -9,7 +9,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY api/requirements-api.txt /app/api/requirements-api.txt
-RUN pip install --no-cache-dir -r /app/api/requirements-api.txt
+RUN pip install --no-cache-dir --prefer-binary --only-binary=numpy,scipy,pandas,scikit-learn -r /app/api/requirements-api.txt
 
 COPY config.yaml /app/config.yaml
 COPY src /app/src
