@@ -10,9 +10,9 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=3.1" />
   <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
-  <script src="app.js" defer></script>
+  <script src="app.js?v=3.1" defer></script>
 </head>
 <body>
   <header class="hero">
@@ -85,7 +85,7 @@
         <div class="card-header">
           <div>
             <h2>1. Tekli Spektrum Yükle</h2>
-            <p class="meta-line">Cihaz çıktınızı sürükleyip bırakın veya örnek laboratuvar verisiyle deneyin.</p>
+            <p class="meta-line">Cihaz çıktınızı sürükleyip bırakın veya bilgisayarınızdan seçin.</p>
           </div>
           <span class="badge-muted">Desteklenen: .txt, .csv, .tsv, .asc, .dpt, .xlsx, .xls, .dx, .jdx</span>
         </div>
@@ -124,7 +124,7 @@
             <input
               id="sample-note"
               type="text"
-              placeholder="Örn: Sentezlediğim polimer film, parasetamol tableti veya metal oksit nanokompozit"
+              placeholder="Örn: Sentezlenen metal oksit, polimer film veya organik bileşik..."
               maxlength="300"
             />
           </div>
@@ -141,7 +141,7 @@
           <div class="field-group checkbox-group">
             <label class="checkbox-label" for="use-ai-checkbox">
               <input id="use-ai-checkbox" type="checkbox" checked />
-              <span>Yapay zeka ile bütüncül rapor üret</span>
+              <span>Yapay Zeka Raporu Oluştur</span>
             </label>
           </div>
         </div>
@@ -149,12 +149,6 @@
         <div class="button-row">
           <button id="analyze-btn" class="btn btn-primary" type="button" disabled>
             Spektrumu Analiz Et
-          </button>
-          <button id="sample-son-btn" class="btn btn-secondary" type="button">
-            Örnek Dene: Nanokompozit
-          </button>
-          <button id="sample-cezno-btn" class="btn btn-outline" type="button">
-            Örnek Dene: Metal Oksit (Ce-ZnO)
           </button>
         </div>
 
@@ -369,7 +363,7 @@
             <input
               id="compare-sample-note"
               type="text"
-              placeholder="Örn: Bileşen 1 + Bileşen 2 fiziksel karışımı vs nanokompozit / API + yardımcı madde"
+              placeholder="Örn: Başlangıç bileşenleri ile son ürün / API + yardımcı madde karışımı"
               maxlength="300"
             />
           </div>
@@ -386,7 +380,7 @@
           <div class="field-group checkbox-group">
             <label class="checkbox-label" for="compare-use-ai-checkbox">
               <input id="compare-use-ai-checkbox" type="checkbox" checked />
-              <span>Yapay zeka ile geçimlilik / kompozit raporu üret</span>
+              <span>Yapay Zeka Raporu Oluştur</span>
             </label>
           </div>
         </div>
@@ -394,9 +388,6 @@
         <div class="button-row">
           <button id="compare-btn" class="btn btn-primary" type="button" disabled>
             Spektrumları Karşılaştır
-          </button>
-          <button id="compare-demo-btn" class="btn btn-secondary" type="button">
-            Örnek Dene: CeZnO + Ag₃PO₄ + Son Ürün
           </button>
           <button id="compare-clear-btn" class="btn btn-outline" type="button">
             Seçimi Temizle

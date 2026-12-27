@@ -53,8 +53,6 @@ const sampleNoteInput = document.getElementById("sample-note");
 const audienceSelect = document.getElementById("audience-mode");
 const useAiCheckbox = document.getElementById("use-ai-checkbox");
 const analyzeBtn = document.getElementById("analyze-btn");
-const sampleSonBtn = document.getElementById("sample-son-btn");
-const sampleCeznoBtn = document.getElementById("sample-cezno-btn");
 const errorBanner = document.getElementById("error-banner");
 const loadingBanner = document.getElementById("loading-banner");
 const resultsSection = document.getElementById("results-section");
@@ -75,7 +73,6 @@ const compareSampleNoteInput = document.getElementById("compare-sample-note");
 const compareAudienceSelect = document.getElementById("compare-audience-mode");
 const compareUseAiCheckbox = document.getElementById("compare-use-ai-checkbox");
 const compareBtn = document.getElementById("compare-btn");
-const compareDemoBtn = document.getElementById("compare-demo-btn");
 const compareClearBtn = document.getElementById("compare-clear-btn");
 const compareErrorBanner = document.getElementById("compare-error-banner");
 const compareLoadingBanner = document.getElementById("compare-loading-banner");
@@ -292,7 +289,7 @@ function updateReferenceMetadataTexts(refCount) {
   if (footerRefEl) {
     footerRefEl.textContent =
       `FTIR Spektroskopi & Kemometri Laboratuvarı • ${refFormatted} açık erişimli referans spektrumu • ` +
-      "Kendi ölçümleriniz saklanmaz ve eğitime dahil edilmez.";
+      "Yüklenen ölçüm verileri oturum dışında saklanmaz.";
   }
 }
 
@@ -538,33 +535,6 @@ async function runAnalysis() {
 }
 
 analyzeBtn.addEventListener("click", runAnalysis);
-
-async function fetchSampleAsFile(sampleFilename) {
-  const resp = await fetch(`samples/${encodeURIComponent(sampleFilename)}`);
-  if (!resp.ok) throw new Error(`Örnek spektrum yüklenemedi: ${sampleFilename}`);
-  const blob = await resp.blob();
-  return new File([blob], sampleFilename, { type: "text/plain" });
-}
-
-async function loadDemoSample(sampleFilename, defaultNote) {
-  errorBanner.classList.add("hidden");
-  try {
-    const demoFile = await fetchSampleAsFile(sampleFilename);
-    setSelectedFile(demoFile);
-    sampleNoteInput.value = defaultNote;
-    await runAnalysis();
-  } catch (err) {
-    errorBanner.textContent = err.message;
-    errorBanner.classList.remove("hidden");
-  }
-}
-
-sampleSonBtn.addEventListener("click", () =>
-  loadDemoSample("son ürün (1).txt", "Ce-ZnO / Ag3PO4 nanokompozit (son ürün)")
-);
-sampleCeznoBtn.addEventListener("click", () =>
-  loadDemoSample("CeZnO (1).txt", "Ce-katkılı ZnO fotokatalizör")
-);
 
 /* ------------------ Plotting Helpers ------------------ */
 function updateZoomButtonStates(selector, dataKey, activeVal) {
@@ -1367,24 +1337,6 @@ async function runComparison() {
 }
 
 compareBtn.addEventListener("click", runComparison);
-
-compareDemoBtn.addEventListener("click", async () => {
-  compareErrorBanner.classList.add("hidden");
-  try {
-    const demoFiles = await Promise.all([
-      fetchSampleAsFile("CeZnO (1).txt"),
-      fetchSampleAsFile("Gümüş (2).txt"),
-      fetchSampleAsFile("son ürün (1).txt"),
-    ]);
-    setCompareFiles(demoFiles);
-    compareSampleNoteInput.value =
-      "Ce-ZnO (bileşen 1) + Ag3PO4 (bileşen 2) + son nanokompozit ürün karşılaştırması";
-    await runComparison();
-  } catch (err) {
-    compareErrorBanner.textContent = err.message;
-    compareErrorBanner.classList.remove("hidden");
-  }
-});
 
 function renderComparePlot(data) {
   if (typeof Plotly === "undefined") return;
