@@ -1,0 +1,107 @@
+# =============================================================================
+# Chemometrics & Spectroscopy ML Pipeline Configuration
+# Seed and all file paths / hyperparameters are centralized for reproducibility.
+# =============================================================================
+
+seed: 42
+
+paths:
+  raw_own_dir: "data/raw/own"
+  raw_own_ftir_dir: "data/raw/own_ftir"
+  raw_open_dir: "data/raw/open"
+  processed_dir: "data/processed"
+  reports_dir: "reports"
+  figures_dir: "reports/figures"
+
+ingest:
+  # JASCO Turkish locale (LOCALE 1055) exports ASCII/Windows-1254 text with comma decimals.
+  encodings_to_try:
+    - "utf-8-sig"
+    - "cp1254"
+    - "latin1"
+    - "utf-16"
+  # Expected analytical modality for the overarching portfolio project.
+  # Neden boyle yaptik: Ham dosyalar FTIR degil UV-Vis cikarsa sessizce islemek yerine
+  # denetim asamasinda acikca uyari uretmek bilimsel durustluk geregidir.
+  expected_modality: "ftir"
+  # Canonical chronological / experimental ordering of own UV-Vis samples
+  sample_order:
+    - "KÖ"
+    - "KS"
+    - "5 dk UV"
+    - "10 dk UV"
+    - "15 dk UV"
+    - "30 dk UV"
+    - "45 dk UV"
+    - "60 dk UV"
+    - "120 dk UV"
+    - "180 dk UV"
+
+open_ftir:
+  rruff_subdir: "RAW"
+  infra_art_subdir: "INFRA-ART_FTIR_Reference_Materials/INFRA-ART_FTIR_Reference_Materials"
+  # Harmonized mid-IR wavenumber grid (452 - 3800 cm^-1 at 4 cm^-1 step => 838 features)
+  # Neden boyle yaptik: INFRA-ART 380-4000 cm^-1, RRUFF ise agirlikli 400-4000 cm^-1
+  # araligindadir; 452-3800 cm^-1 secimi 814/830 RRUFF spektrumunu sinir ekstrapolasyonu
+  # olmadan kapsar ve 4 cm^-1 standart ATR-FTIR cozunurlugune esittir.
+  grid_min_cm1: 452.0
+  grid_max_cm1: 3800.0
+  grid_step_cm1: 4.0
+  # Reject extreme non-absorbance digitized outliers in RRUFF (y_max > 10.0)
+  rruff_max_intensity_cutoff: 10.0
+  shared_inorganic_classes:
+    - "Carbonate"
+    - "Oxide_Hydroxide"
+    - "Phosphate"
+    - "Silicate"
+    - "Sulfate"
+
+preprocessing:
+  # Asymmetric Least Squares (Eilers & Boelens, 2005)
+  # Neden boyle yaptik: UV-Vis (N=123) icin lam=5e3, FTIR (N=838) icin lam=1e5
+  # kullanilarak pik genisligine uygun baz cizgisi egimi elde edilir.
+  als_baseline:
+    lam: 5000.0
+    lam_ftir_default: 100000.0
+    p: 0.01
+    n_iter: 10
+
+  # Savitzky-Golay smoothing & derivative
+  savgol:
+    window_length: 7
+    window_length_ftir_default: 11
+    polyorder: 2
+    deriv: 0
+
+  # Atmospheric CO2 asymmetric stretch region (valid ONLY for FTIR cm^-1 axis)
+  co2_band:
+    min_wavenumber: 2280.0
+    max_wavenumber: 2400.0
+    method: "interpolate"
+    valid_x_units:
+      - "cm^-1"
+      - "1/cm"
+      - "wavenumber"
+      - "wavenumbers"
+
+  # Row-wise scatter/intensity normalization: "snv" or "l2"
+  normalization: "snv"
+
+eda:
+  pca_n_components: 3
+  uv_vis_probe_wavelengths_nm:
+    baseline_ref: 800.0
+    mv_main_vis: 585.0
+    mv_shoulder_vis: 550.0
+    uv_intermediate: 250.0
+
+modeling:
+  pls_n_components: 15
+  rf_n_estimators: 300
+  logreg_c: 1.0
+  linearsvc_c: 1.0
+
+validation:
+  cv_strategy: "StratifiedGroupKFold"
+  n_splits: 5
+  min_samples_for_ml: 30

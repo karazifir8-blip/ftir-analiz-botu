@@ -1,0 +1,38 @@
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Secrets & local environments
+.env
+.env.*
+.venv/
+venv/
+env/
+
+# IDE & OS & logs
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+.firebase/
+
+# Raw/processed datasets & generated EDA/evaluation reports (large CSVs excluded)
+data/
+reports/
+
+# Track exported production models & reference index cleanly (32.6 MB)
+!models/
+!models/*
+
+# Other temporary ML checkpoints
+*.pkl
+*.h5
+*.onnx
+*.pt
+*.pth

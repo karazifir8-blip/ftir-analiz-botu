@@ -1,0 +1,1417 @@
+"""Multi-format spectrum parser, single-spectrum inference, and multi-spectrum comparison.
+
+Supports Excel (.xlsx, .xls), plain-text / instrument exports (.txt, .csv,
+.tsv, .asc, .dpt including JASCO XYDATA and PerkinElmer #DATA), and JCAMP-DX
+(.dx, .jdx), while cleanly rejecting unsupported binary instrument files
+(.jws, .spa, etc.) with a clear Turkish error message.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import joblib
+import numpy as np
+import openpyxl
+import xlrd
+from scipy.signal import find_peaks, savgol_filter
+from sklearn.metrics.pairwise import cosine_similarity
+
+from src.harmonize import transmittance_to_absorbance
+from src.preprocess import (
+    ALSBaselineCorrector,
+    CO2RegionRemover,
+    SNVTransformer,
+    VectorNormalizer,
+)
+from src.utils import get_project_root, load_config
+
+
+UNSUPPORTED_BINARY_EXTS = {
+    ".jws",
+    ".spa",
+    ".sp",
+    ".spc",
+    ".opus",
+    ".0",
+    ".1",
+    ".2",
+    ".pdf",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".zip",
+}
+
+BINARY_ERROR_MESSAGE_TR = (
+    "Bu ikili cihaz formatı doğrudan okunamıyor; lütfen cihaz yazılımından "
+    ".txt, .csv, .xlsx veya .dx olarak dışa aktarın."
+)
+
+UV_VIS_ERROR_MESSAGE_TR = (
+    "Yüklenen dosya UV-Vis (nm) spektrumu gibi görünüyor; bu uygulama yalnızca "
+    "orta-kızılötesi FTIR (400–4000 cm⁻¹) spektrumlarını analiz eder."
+)
+
+MAX_EXCEL_ROWS = 50_000
+MAX_CONSECUTIVE_EMPTY_ROWS = 100
+MAX_SPECTRUM_POINTS = 100_000
+MAX_DISPLAY_GRID_POINTS = 5_000
+
+_SUB_TABLE = str.maketrans("0123456789-", "₀₁₂₃₄₅₆₇₈₉₋")
+_SUP_TABLE = str.maketrans("0123456789+-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻")
+
+
+class UnsupportedSpectrumFormatError(ValueError):
+    """Raised when an uploaded file is an unsupported binary or non-FTIR format."""
+
+
+class SpectrumParseError(ValueError):
+    """Raised when a supported text/Excel/JCAMP file contains no valid spectral data."""
+
+
+@dataclass
+class ParsedUploadSpectrum:
+    """Parsed spectrum normalized to ascending wavenumber and absorbance."""
+
+    filename: str
+    file_format: str
+    wavenumbers: np.ndarray
+    absorbance: np.ndarray
+    y_unit_detected: str
+    converted_to_absorbance: bool
+    n_native_points: int
+    metadata: dict[str, str]
+    sheet_name: str | None = None
+    repair_note: str | None = None
+
+
+def format_chemical_formula(text: str) -> str:
+    """Convert RRUFF ``_n_`` / ``^q^`` and plain formula digits into Unicode subscripts.
+
+    Example: ``Pb_5_(PO_4_)_3_Cl`` -> ``Pb₅(PO₄)₃Cl``, ``CaCO3`` -> ``CaCO₃``.
+    """
+    if not text:
+        return ""
+    s = text.replace("[box]", "□")
+    s = re.sub(r"_([0-9.\-]+)_", lambda m: m.group(1).translate(_SUB_TABLE), s)
+    s = re.sub(r"\^([0-9+\-]+)\^", lambda m: m.group(1).translate(_SUP_TABLE), s)
+
+    def _sub_token(match: re.Match[str]) -> str:
+        tok = match.group(0)
+        # Keep pigment codes / catalog IDs like PY151, PW6, PR83, BLK6005 untouched
+        if re.match(r"^(?:PY|PW|PR|PB|PG|PV|PO|BK|CI|[A-Z]{3,})\d+$", tok):
+            return tok
+        return re.sub(r"(?<=[A-Za-z\)])(\d+)", lambda d: d.group(1).translate(_SUB_TABLE), tok)
+
+    return re.sub(r"\b[A-Za-z0-9\(\)·]+\b", _sub_token, s)
+
+
+def _try_parse_locale_float(val: Any) -> float | None:
+    """Parse float/int or localized string (comma or dot decimal) safely."""
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float, np.number)):
+        f = float(val)
+        return f if np.isfinite(f) else None
+    if not isinstance(val, str):
+        return None
+    s = val.strip().replace("\u00a0", " ")
+    if not s or any(ch.isspace() for ch in s):
+        # Never merge space-separated pair strings such as "399.26 98.72" into one scalar
+        return None
+    if "," in s and "." in s:
+        if s.rfind(",") > s.rfind("."):
+            s = s.replace(".", "").replace(",", ".")
+        else:
+            s = s.replace(",", "")
+    elif "," in s:
+        if s.count(",") == 1:
+            s = s.replace(",", ".")
+        else:
+            return None
+    try:
+        f = float(s)
+        return f if np.isfinite(f) else None
+    except ValueError:
+        return None
+
+
+def _detect_and_convert_y_unit(
+    y_raw: np.ndarray,
+    declared_y_unit: str = "",
+) -> tuple[np.ndarray, str, bool]:
+    """Detect %Transmittance vs Absorbance and convert %T to Absorbance safely."""
+    y_arr = np.asarray(y_raw, dtype=np.float64)
+    declared_up = (declared_y_unit or "").upper()
+    if any(tok in declared_up for tok in ("TRANSMITTANCE", "%T", "TRANS")):
+        # Safely clips baseline drift (>100% e.g. 101-105%T) and zero/negative values before log10
+        return transmittance_to_absorbance(y_arr), "% Transmittance", True
+    if any(tok in declared_up for tok in ("ABSORBANCE", "ABS", "K-M", "KUBELKA")):
+        return y_arr, "Absorbance", False
+
+    y_min = float(np.min(y_arr))
+    y_max = float(np.max(y_arr))
+    y_med = float(np.median(y_arr))
+
+    if 5.0 < y_max <= 135.0 and y_med > 5.0 and y_min >= -10.0:
+        return transmittance_to_absorbance(y_arr), "% Transmittance (auto)", True
+
+    if 0.65 < y_med <= 1.05 and y_min >= -0.05 and (y_med - y_min) > 2.0 * (y_max - y_med):
+        abs_y = transmittance_to_absorbance(y_arr * 100.0)
+        return abs_y, "Transmittance [0-1] (auto)", True
+
+    return y_arr, "Absorbance (auto)", False
+
+
+def _validate_mid_ir_axis(wn: np.ndarray, metadata: dict[str, str]) -> None:
+    """Validate finite mid-IR range (100-15000 cm^-1) and point count before any heavy step."""
+    if len(wn) < 20:
+        raise SpectrumParseError(
+            f"Yetersiz spektrum noktası ({len(wn)}); en az 20 dalga sayısı noktası gerekir."
+        )
+    if len(wn) > MAX_SPECTRUM_POINTS:
+        raise SpectrumParseError(
+            f"Spektrum nokta sayısı çok yüksek ({len(wn)}); en fazla {MAX_SPECTRUM_POINTS} nokta desteklenir."
+        )
+    if not np.all(np.isfinite(wn)):
+        raise SpectrumParseError("Dalga sayısı ekseninde geçersiz (NaN/Sonsuz) değerler var.")
+
+    joined = " ".join(metadata.values()).upper()
+    x_unit = metadata.get("XUNITS", metadata.get("Horizontal axis", "")).upper()
+    if "NANOMETER" in x_unit or "ULTRAVIOLET" in joined or "V-770" in joined:
+        raise UnsupportedSpectrumFormatError(UV_VIS_ERROR_MESSAGE_TR)
+
+    x_min = float(np.min(wn))
+    x_max = float(np.max(wn))
+    if x_min < 100.0 or x_max > 15_000.0 or (x_max - x_min) < 50.0:
+        raise SpectrumParseError(
+            f"Dalga sayısı aralığı geçerli FTIR sınırı (100–15000 cm⁻¹) dışında veya çok dar: "
+            f"{x_min:.2f}–{x_max:.2f} cm⁻¹."
+        )
+
+    if x_max <= 1200.0 and x_min < 350.0:
+        raise UnsupportedSpectrumFormatError(UV_VIS_ERROR_MESSAGE_TR)
+    if len(np.unique(np.round(wn, 4))) < 20:
+        raise SpectrumParseError("Yeterli sayıda benzersiz dalga sayısı noktası bulunamadı (< 20).")
+
+
+def _repair_turkish_excel_scale(
+    wn: np.ndarray,
+    y_vals: np.ndarray,
+    metadata: dict[str, str],
+) -> tuple[np.ndarray, np.ndarray, str | None]:
+    """Repair Turkish Excel thousands-separator 10^k inflation (e.g. 399.264912 -> 399264912)."""
+    wn_arr = np.asarray(wn, dtype=np.float64).copy()
+    y_arr = np.asarray(y_vals, dtype=np.float64).copy()
+
+    repaired_k_x: int | None = None
+    repaired_k_y: int | None = None
+
+    abs_x = np.abs(wn_arr)
+    large_x_mask = abs_x > 20_000.0
+    if np.any(large_x_mask):
+        sample_large_x = wn_arr[large_x_mask]
+        best_score = (-1.0, -float("inf"))
+        best_kx: int | None = None
+        for k in range(3, 9):
+            scaled = sample_large_x / (10.0 ** k)
+            in_band = float(np.mean((scaled >= 200.0) & (scaled <= 5000.0)))
+            if in_band < 0.70:
+                continue
+            med = float(np.median(scaled))
+            score = (in_band, -abs(med - 2200.0) + (1.0 if k == 6 else 0.0))
+            if score > best_score:
+                best_score = score
+                best_kx = k
+
+        if best_kx is not None:
+            factor_x = 10.0 ** best_kx
+            for idx in np.where(large_x_mask)[0]:
+                cand = wn_arr[idx] / factor_x
+                if 150.0 <= cand <= 6000.0:
+                    wn_arr[idx] = cand
+                else:
+                    # Mixed decimal precision on rare rows
+                    for k_row in range(3, 9):
+                        c_row = wn_arr[idx] / (10.0 ** k_row)
+                        if 200.0 <= c_row <= 5000.0:
+                            wn_arr[idx] = c_row
+                            break
+            repaired_k_x = best_kx
+
+    # Check Y scaling (either co-inflated with X or millions-scale %T/Abs integers)
+    abs_y = np.abs(y_arr)
+    large_y_mask = abs_y > (500.0 if repaired_k_x is not None else 10_000.0)
+    if np.any(large_y_mask):
+        declared_up = (metadata.get("YUNITS", "") or "").upper()
+        is_trans_declared = any(t in declared_up for t in ("%T", "TRANSMITTANCE", "TRANS"))
+        is_abs_declared = any(t in declared_up for t in ("ABSORBANCE", "ABS", "KUBELKA"))
+
+        sample_large_y = y_arr[large_y_mask]
+        small_y = y_arr[~large_y_mask]
+        target_med: float | None = float(np.median(small_y)) if len(small_y) >= 10 else None
+
+        best_ky: int | None = None
+        if repaired_k_x is not None:
+            scaled_y_same = sample_large_y / (10.0 ** repaired_k_x)
+            if float(np.mean((scaled_y_same >= -10.0) & (scaled_y_same <= 135.0))) >= 0.85:
+                best_ky = repaired_k_x
+
+        if best_ky is None:
+            best_y_score = (-1.0, -float("inf"))
+            for k in range(3, 9):
+                scaled = sample_large_y / (10.0 ** k)
+                if is_abs_declared:
+                    in_rng = float(np.mean((scaled >= -0.5) & (scaled <= 6.0)))
+                    med_err = abs(float(np.median(scaled)) - (target_med if target_med is not None else 0.5))
+                elif is_trans_declared:
+                    in_rng = float(np.mean((scaled >= -5.0) & (scaled <= 130.0)))
+                    med_val = float(np.median(scaled))
+                    in_rng = in_rng if med_val >= 5.0 else in_rng * 0.5
+                    med_err = abs(med_val - (target_med if target_med is not None else 85.0))
+                elif target_med is not None:
+                    span = max(abs(target_med) * 0.8, 10.0)
+                    in_rng = float(np.mean(np.abs(scaled - target_med) <= span))
+                    med_err = abs(float(np.median(scaled)) - target_med)
+                else:
+                    in_rng = float(np.mean((scaled >= -5.0) & (scaled <= 130.0)))
+                    med_val = float(np.median(scaled))
+                    med_err = abs(med_val - 80.0) if med_val >= 1.0 else abs(med_val - 0.5) + 20.0
+                if in_rng < 0.70:
+                    continue
+                score_y = (in_rng, -med_err + (0.5 if k == 6 else 0.0))
+                if score_y > best_y_score:
+                    best_y_score = score_y
+                    best_ky = k
+
+        if best_ky is not None:
+            factor_y = 10.0 ** best_ky
+            ref_med = target_med if target_med is not None else float(np.median(sample_large_y / factor_y))
+            for idx in np.where(large_y_mask)[0]:
+                cand = y_arr[idx] / factor_y
+                if -10.0 <= cand <= 140.0 and (ref_med <= 5.0 or cand >= 0.02):
+                    y_arr[idx] = cand
+                else:
+                    best_row_k = best_ky
+                    best_row_diff = abs(cand - ref_med)
+                    for k_row in range(3, 9):
+                        c_row = y_arr[idx] / (10.0 ** k_row)
+                        if -10.0 <= c_row <= 140.0 and abs(c_row - ref_med) < best_row_diff:
+                            best_row_diff = abs(c_row - ref_med)
+                            best_row_k = k_row
+                    y_arr[idx] = y_arr[idx] / (10.0 ** best_row_k)
+            repaired_k_y = best_ky
+
+    repair_note = None
+    if repaired_k_x is not None or repaired_k_y is not None:
+        dominant_k = repaired_k_x or repaired_k_y or 6
+        exp_sup = str(dominant_k).translate(_SUP_TABLE)
+        repair_note = f"Türkçe Excel binlik ayırıcı kayması (×10{exp_sup}) otomatik düzeltildi."
+
+    return wn_arr, y_arr, repair_note
+
+
+def _parse_excel_header_metadata(rows: list[list[Any]]) -> dict[str, str]:
+    """Extract YUNITS/XUNITS metadata tags from leading worksheet rows."""
+    metadata: dict[str, str] = {}
+    for row in rows[:40]:
+        cells_txt = [str(v).strip() for v in row if v is not None and str(v).strip() != ""]
+        if not cells_txt:
+            continue
+        for cell_txt in cells_txt:
+            cleaned = cell_txt.rstrip(",;")
+            if cleaned.startswith("##") and "=" in cleaned:
+                k, v = cleaned[2:].split("=", 1)
+                metadata.setdefault(k.strip().upper(), v.strip())
+        row_up = " ".join(cells_txt).upper()
+        if "%T" in row_up or "TRANSMITTANCE" in row_up:
+            metadata.setdefault("YUNITS", "% Transmittance")
+        elif "ABSORBANCE" in row_up or "KUBELKA" in row_up or re.search(r"\bABS\b", row_up):
+            metadata.setdefault("YUNITS", "Absorbance")
+        if "NANOMETER" in row_up or "ULTRAVIOLET" in row_up or "V-770" in row_up:
+            metadata.setdefault("XUNITS", "NANOMETERS")
+    return metadata
+
+
+def _extract_xy_from_rows(rows: list[list[Any]]) -> tuple[np.ndarray, np.ndarray]:
+    """Extract (wavenumber, intensity) from either 2+ numeric columns OR 1 delimited text column."""
+    if not rows:
+        raise SpectrumParseError("Excel çalışma sayfası boş.")
+
+    max_cols = max((len(r) for r in rows), default=0)
+    if max_cols == 0:
+        raise SpectrumParseError("Excel çalışma sayfasında veri bulunamadı.")
+
+    col_numeric_rows: list[set[int]] = [set() for _ in range(max_cols)]
+    parsed_grid: list[list[float | None]] = []
+
+    for r_idx, row in enumerate(rows):
+        parsed_row: list[float | None] = []
+        for c_idx in range(max_cols):
+            val = row[c_idx] if c_idx < len(row) else None
+            num = _try_parse_locale_float(val)
+            parsed_row.append(num)
+            if num is not None:
+                col_numeric_rows[c_idx].add(r_idx)
+        parsed_grid.append(parsed_row)
+
+    # Strategy 1: Standard 2 separate numeric columns
+    best_pair: tuple[int, int] | None = None
+    best_pair_count = 0
+    for c1 in range(max_cols):
+        if len(col_numeric_rows[c1]) < 20:
+            continue
+        for c2 in range(c1 + 1, max_cols):
+            common_cnt = len(col_numeric_rows[c1] & col_numeric_rows[c2])
+            if common_cnt >= 20 and common_cnt > best_pair_count:
+                best_pair = (c1, c2)
+                best_pair_count = common_cnt
+
+    if best_pair is not None:
+        c1, c2 = best_pair
+        xs, ys = [], []
+        for r_idx in sorted(col_numeric_rows[c1] & col_numeric_rows[c2]):
+            v1 = parsed_grid[r_idx][c1]
+            v2 = parsed_grid[r_idx][c2]
+            if v1 is not None and v2 is not None:
+                xs.append(v1)
+                ys.append(v2)
+        return np.asarray(xs, dtype=np.float64), np.asarray(ys, dtype=np.float64)
+
+    # Strategy 2: Single-column text with two space/tab/semicolon/comma separated values per cell
+    best_single_xy: tuple[list[float], list[float]] | None = None
+    for c_idx in range(max_cols):
+        c_xs: list[float] = []
+        c_ys: list[float] = []
+        for row in rows:
+            val = row[c_idx] if c_idx < len(row) else None
+            if not isinstance(val, str):
+                continue
+            pair = _parse_two_floats_from_line(val)
+            if pair is not None:
+                c_xs.append(pair[0])
+                c_ys.append(pair[1])
+        if len(c_xs) >= 20 and (best_single_xy is None or len(c_xs) > len(best_single_xy[0])):
+            best_single_xy = (c_xs, c_ys)
+
+    if best_single_xy is not None:
+        return (
+            np.asarray(best_single_xy[0], dtype=np.float64),
+            np.asarray(best_single_xy[1], dtype=np.float64),
+        )
+
+    raise SpectrumParseError(
+        "Excel dosyasında dalga sayısı ve şiddet içeren geçerli sütun(lar) bulunamadı."
+    )
+
+
+def _read_excel_sheets_bounded(file_bytes: bytes, ext: str) -> list[tuple[str, list[list[Any]]]]:
+    """Read worksheets safely with row and consecutive-empty-row caps to avoid UI freezes."""
+    sheets: list[tuple[str, list[list[Any]]]] = []
+
+    if ext == ".xlsx":
+        wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True, read_only=True)
+        try:
+            for ws in wb.worksheets:
+                rows: list[list[Any]] = []
+                empty_streak = 0
+                for r_idx, row in enumerate(ws.iter_rows(values_only=True)):
+                    if r_idx >= MAX_EXCEL_ROWS:
+                        break
+                    row_list = list(row)
+                    if not any(v is not None and str(v).strip() != "" for v in row_list):
+                        empty_streak += 1
+                        if empty_streak >= MAX_CONSECUTIVE_EMPTY_ROWS:
+                            break
+                        continue
+                    empty_streak = 0
+                    rows.append(row_list)
+                sheets.append((ws.title, rows))
+        finally:
+            wb.close()
+    elif ext == ".xls":
+        wb_xls = xlrd.open_workbook(file_contents=file_bytes)
+        for ws_xls in wb_xls.sheets():
+            rows = []
+            empty_streak = 0
+            limit = min(ws_xls.nrows, MAX_EXCEL_ROWS)
+            for r_idx in range(limit):
+                row_list = ws_xls.row_values(r_idx)
+                if not any(v is not None and str(v).strip() != "" for v in row_list):
+                    empty_streak += 1
+                    if empty_streak >= MAX_CONSECUTIVE_EMPTY_ROWS:
+                        break
+                    continue
+                empty_streak = 0
+                rows.append(row_list)
+            sheets.append((ws_xls.name, rows))
+    else:
+        raise UnsupportedSpectrumFormatError(BINARY_ERROR_MESSAGE_TR)
+
+    return sheets
+
+
+def _parse_excel(
+    file_bytes: bytes, ext: str
+) -> tuple[np.ndarray, np.ndarray, dict[str, str], str | None, str | None]:
+    """Scan all sheets in an Excel workbook and pick the cleanest valid FTIR spectrum."""
+    sheet_list = _read_excel_sheets_bounded(file_bytes, ext)
+    if not sheet_list:
+        raise SpectrumParseError("Excel dosyasında okunabilir sayfa bulunamadı.")
+
+    best_candidate: tuple[tuple[int, float, int], np.ndarray, np.ndarray, dict[str, str], str, str | None] | None = None
+    last_error: Exception | None = None
+
+    for sheet_name, rows in sheet_list:
+        if not rows:
+            continue
+        sheet_meta = _parse_excel_header_metadata(rows)
+        try:
+            wn_raw, y_raw = _extract_xy_from_rows(rows)
+            wn_rep, y_rep, repair_note = _repair_turkish_excel_scale(wn_raw, y_raw, sheet_meta)
+            finite_mask = np.isfinite(wn_rep) & np.isfinite(y_rep)
+            wn_rep = wn_rep[finite_mask]
+            y_rep = y_rep[finite_mask]
+            if len(wn_rep) > 1 and wn_rep[0] > wn_rep[-1]:
+                order = np.argsort(wn_rep)
+                wn_rep = wn_rep[order]
+                y_rep = y_rep[order]
+            _validate_mid_ir_axis(wn_rep, sheet_meta)
+        except UnsupportedSpectrumFormatError as exc:
+            last_error = exc
+            continue
+        except SpectrumParseError as exc:
+            last_error = exc
+            continue
+
+        clean_bonus = 1 if repair_note is None else 0
+        coverage = float(min(wn_rep[-1] - wn_rep[0], 4000.0))
+        score = (clean_bonus, round(coverage, 1), len(wn_rep))
+        if best_candidate is None or score > best_candidate[0]:
+            best_candidate = (score, wn_rep, y_rep, sheet_meta, sheet_name, repair_note)
+
+    if best_candidate is None:
+        if last_error is not None:
+            raise last_error
+        raise SpectrumParseError("Excel çalışma sayfalarında geçerli FTIR spektrumu bulunamadı.")
+
+    _, wn_ok, y_ok, meta_ok, chosen_sheet, repair_note = best_candidate
+    return wn_ok, y_ok, meta_ok, chosen_sheet, repair_note
+
+
+def _parse_jcamp_bytes(file_bytes: bytes) -> tuple[np.ndarray, np.ndarray, dict[str, str]]:
+    """Parse JCAMP-DX (.dx / .jdx) supporting AFFN (X++(Y..Y)) and (XY..XY) blocks."""
+    text = file_bytes.decode("utf-8", errors="replace")
+    header: dict[str, str] = {}
+    xy_lines: list[str] = []
+    in_xy = False
+    xy_mode = ""
+
+    for raw_line in text.splitlines():
+        s = raw_line.strip()
+        if not s:
+            continue
+        if s.startswith("##"):
+            if s.startswith("##XYDATA="):
+                xy_mode = s.split("=", 1)[1].strip()
+                header["XYDATA"] = xy_mode
+                in_xy = True
+                continue
+            if s.startswith("##END="):
+                in_xy = False
+                continue
+            if "=" in s and not in_xy:
+                k, v = s[2:].split("=", 1)
+                header[k.strip().upper()] = v.strip()
+        elif in_xy:
+            xy_lines.append(s)
+
+    if not xy_lines:
+        raise SpectrumParseError("JCAMP-DX dosyasında ##XYDATA bloğu bulunamadı.")
+
+    x_factor = float(header.get("XFACTOR", "1.0").replace(",", "."))
+    y_factor = float(header.get("YFACTOR", "1.0").replace(",", "."))
+    delta_x = float(header.get("DELTAX", "1.0").replace(",", "."))
+
+    xs: list[float] = []
+    ys: list[float] = []
+
+    if "XY..XY" in xy_mode.upper():
+        for line in xy_lines:
+            parts = re.split(r"[,\t;\s]+", line)
+            if len(parts) >= 2:
+                xv = _try_parse_locale_float(parts[0])
+                yv = _try_parse_locale_float(parts[1])
+                if xv is not None and yv is not None:
+                    xs.append(xv * x_factor)
+                    ys.append(yv * y_factor)
+    else:
+        for line in xy_lines:
+            if re.search(r"[A-Za-z%@]", line) and not re.search(r"\d[eE][+-]?\d", line):
+                raise SpectrumParseError(
+                    "Sıkıştırılmış JCAMP-DX (SQZ/DIF/DUP) formatı henüz desteklenmiyor; lütfen AFFN .dx veya .csv/.txt yükleyin."
+                )
+            nums = line.split()
+            if len(nums) < 2:
+                continue
+            x0 = _try_parse_locale_float(nums[0])
+            if x0 is None:
+                continue
+            x_start = x0 * x_factor
+            for offset, tok in enumerate(nums[1:]):
+                yv = _try_parse_locale_float(tok)
+                if yv is not None:
+                    xs.append(x_start + offset * delta_x)
+                    ys.append(yv * y_factor)
+
+    if not xs:
+        raise SpectrumParseError("JCAMP-DX veri bloğundan geçerli sayısal nokta okunamadı.")
+
+    return np.asarray(xs, dtype=np.float64), np.asarray(ys, dtype=np.float64), header
+
+
+def _parse_two_floats_from_line(line: str) -> tuple[float, float] | None:
+    """Auto-detect delimiter (tab, semicolon, whitespace, comma) and decimal separator."""
+    s = line.strip()
+    if not s or s.startswith("#") or s.startswith("["):
+        return None
+
+    for sep in ("\t", ";"):
+        if sep in s:
+            parts = [p.strip() for p in s.split(sep) if p.strip()]
+            if len(parts) >= 2:
+                x_v = _try_parse_locale_float(parts[0])
+                y_v = _try_parse_locale_float(parts[1])
+                if x_v is not None and y_v is not None:
+                    return x_v, y_v
+            return None
+
+    ws_parts = re.split(r"\s+", s)
+    if len(ws_parts) >= 2:
+        p0 = ws_parts[0].rstrip(",")
+        p1 = ws_parts[1].rstrip(",")
+        x_v = _try_parse_locale_float(p0)
+        y_v = _try_parse_locale_float(p1)
+        if x_v is not None and y_v is not None:
+            return x_v, y_v
+
+    if "," in s:
+        c_parts = [p.strip() for p in s.split(",") if p.strip()]
+        if len(c_parts) == 2:
+            x_v = _try_parse_locale_float(c_parts[0])
+            y_v = _try_parse_locale_float(c_parts[1])
+            if x_v is not None and y_v is not None:
+                return x_v, y_v
+
+    return None
+
+
+def _decode_text_bytes(raw_bytes: bytes) -> str:
+    """Decode text bytes cleanly (rejecting unexpected binary streams)."""
+    if raw_bytes.startswith(b"\xff\xfe") or raw_bytes.startswith(b"\xfe\xff"):
+        return raw_bytes.decode("utf-16", errors="replace")
+    if b"\x00" in raw_bytes[:1024]:
+        raise UnsupportedSpectrumFormatError(BINARY_ERROR_MESSAGE_TR)
+    for enc in ("utf-8-sig", "utf-8", "cp1254", "latin1"):
+        try:
+            return raw_bytes.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw_bytes.decode("latin1", errors="replace")
+
+
+def _parse_plain_text(file_bytes: bytes) -> tuple[np.ndarray, np.ndarray, dict[str, str]]:
+    """Parse JASCO .txt, PerkinElmer .asc, RRUFF .txt, Bruker .dpt, CSV, TSV."""
+    text = _decode_text_bytes(file_bytes)
+    lines = text.splitlines()
+
+    metadata: dict[str, str] = {}
+    xs: list[float] = []
+    ys: list[float] = []
+
+    has_xydata_tag = any(l.strip() == "XYDATA" for l in lines[:40])
+    has_pe_data_tag = any(l.strip() == "#DATA" for l in lines[:60])
+
+    in_block = not (has_xydata_tag or has_pe_data_tag)
+    in_pe_gr = False
+
+    for line in lines:
+        s = line.strip()
+        if not s:
+            if has_xydata_tag and in_block and xs:
+                in_block = False
+            continue
+
+        if has_xydata_tag:
+            if s == "XYDATA":
+                in_block = True
+                continue
+            if s.startswith("#####") or s.startswith("["):
+                in_block = False
+                continue
+            if not in_block:
+                if "\t" in line:
+                    k, v = line.split("\t", 1)
+                    metadata[k.strip()] = v.strip()
+                continue
+
+        elif has_pe_data_tag:
+            if s == "#GR":
+                in_pe_gr = True
+                continue
+            if s == "#DATA":
+                in_pe_gr = False
+                in_block = True
+                continue
+            if in_pe_gr:
+                if s.upper() in {"%T", "A", "ABS"}:
+                    metadata["YUNITS"] = "% Transmittance" if "%T" in s.upper() else "Absorbance"
+                elif "CM" in s.upper():
+                    metadata["XUNITS"] = s
+                continue
+            if not in_block:
+                continue
+
+        else:
+            if s.startswith("##") and "=" in s:
+                k, v = s[2:].split("=", 1)
+                metadata[k.strip()] = v.strip()
+                continue
+
+        pair = _parse_two_floats_from_line(line)
+        if pair is not None:
+            xs.append(pair[0])
+            ys.append(pair[1])
+
+    if not xs:
+        raise SpectrumParseError(
+            "Metin dosyasından geçerli (dalga sayısı, şiddet) spektrum çifti okunamadı."
+        )
+
+    return np.asarray(xs, dtype=np.float64), np.asarray(ys, dtype=np.float64), metadata
+
+
+def parse_uploaded_spectrum(file_bytes: bytes, filename: str) -> ParsedUploadSpectrum:
+    """Universal FTIR spectrum parser supporting Excel, text/CSV/ASC/DPT, and JCAMP-DX."""
+    if not file_bytes:
+        raise SpectrumParseError("Yüklenen dosya boş.")
+
+    ext = Path(filename).suffix.lower()
+    if ext in UNSUPPORTED_BINARY_EXTS:
+        raise UnsupportedSpectrumFormatError(BINARY_ERROR_MESSAGE_TR)
+
+    if ext in {".xlsx", ".xls"}:
+        wn_raw, y_raw, metadata, sheet_name, repair_note = _parse_excel(file_bytes, ext)
+        fmt = f"excel ({ext})"
+    elif ext in {".dx", ".jdx"}:
+        wn_raw, y_raw, metadata = _parse_jcamp_bytes(file_bytes)
+        fmt = f"jcamp-dx ({ext})"
+        sheet_name, repair_note = None, None
+    elif ext in {".txt", ".csv", ".tsv", ".asc", ".dpt", ""}:
+        wn_raw, y_raw, metadata = _parse_plain_text(file_bytes)
+        fmt = f"text ({ext or '.txt'})"
+        wn_raw, y_raw, repair_note = _repair_turkish_excel_scale(wn_raw, y_raw, metadata)
+        sheet_name = None
+    else:
+        if b"\x00" in file_bytes[:1024]:
+            raise UnsupportedSpectrumFormatError(BINARY_ERROR_MESSAGE_TR)
+        wn_raw, y_raw, metadata = _parse_plain_text(file_bytes)
+        fmt = f"text ({ext})"
+        wn_raw, y_raw, repair_note = _repair_turkish_excel_scale(wn_raw, y_raw, metadata)
+        sheet_name = None
+
+    finite_mask = np.isfinite(wn_raw) & np.isfinite(y_raw)
+    wn_raw = wn_raw[finite_mask]
+    y_raw = y_raw[finite_mask]
+
+    if len(wn_raw) > 1 and wn_raw[0] > wn_raw[-1]:
+        order = np.argsort(wn_raw)
+        wn_raw = wn_raw[order]
+        y_raw = y_raw[order]
+
+    _validate_mid_ir_axis(wn_raw, metadata)
+    declared_y = metadata.get("YUNITS", metadata.get("Vertical axis", ""))
+    abs_y, y_unit_detected, converted = _detect_and_convert_y_unit(y_raw, declared_y)
+    if not np.all(np.isfinite(abs_y)):
+        raise SpectrumParseError("Şiddet değerlerinde geçersiz (NaN/Sonsuz) veri tespit edildi.")
+
+    return ParsedUploadSpectrum(
+        filename=filename,
+        file_format=fmt,
+        wavenumbers=wn_raw,
+        absorbance=abs_y,
+        y_unit_detected=y_unit_detected,
+        converted_to_absorbance=converted,
+        n_native_points=int(len(wn_raw)),
+        metadata=metadata,
+        sheet_name=sheet_name,
+        repair_note=repair_note,
+    )
+
+
+def _strength_label(rel_pct: float, is_edge: bool = False) -> str:
+    if rel_pct >= 70.0:
+        base = "Çok Güçlü"
+    elif rel_pct >= 40.0:
+        base = "Güçlü"
+    elif rel_pct >= 15.0:
+        base = "Orta"
+    else:
+        base = "Zayıf"
+    return f"{base} (Sınır Bandı)" if is_edge else base
+
+
+def _build_native_display_grid(wn_asc: np.ndarray, step: float = 4.0) -> np.ndarray:
+    """Create a ~4 cm^-1 grid spanning the file's full native mid-IR range without clipping."""
+    x_lo = float(wn_asc[0])
+    x_hi = min(4000.0, float(wn_asc[-1]))
+    if x_hi <= x_lo:
+        x_hi = float(wn_asc[-1])
+    n_pts = min(max(25, int(round((x_hi - x_lo) / step)) + 1), MAX_DISPLAY_GRID_POINTS)
+    return np.linspace(x_lo, x_hi, n_pts)
+
+
+def classify_ir_region(wn_cm1: float, is_broad: bool = False) -> str:
+    """Deterministic rule-based functional-group IR region hint in Turkish."""
+    if wn_cm1 >= 3100.0:
+        return (
+            "Geniş O–H / N–H Gerilme (H-bağı / Nem)"
+            if is_broad
+            else "O–H / N–H Gerilme Bölgesi"
+        )
+    if wn_cm1 > 3000.0:
+        return "Aromatik / Alkenik =C–H Gerilmesi"
+    if wn_cm1 >= 2800.0:
+        return "Alifatik C–H (CH₂ / CH₃) Gerilmesi"
+    if wn_cm1 > 2400.0:
+        return "S–H / P–H / Overton Bölgesi"
+    if wn_cm1 >= 2100.0:
+        return "Üçlü Bağ (C≡N / C≡C) / CO₂ Bölgesi"
+    if wn_cm1 >= 1850.0:
+        return "Anhidrit / Kombinasyon Bandı"
+    if wn_cm1 >= 1680.0:
+        return "Karbonil (C=O: Ester / Keton / Asit)"
+    if wn_cm1 >= 1580.0:
+        return "Amid I (C=O) / Aromatik C=C / H₂O"
+    if wn_cm1 >= 1480.0:
+        return "Amid II (N–H / C–N) / Aromatik Halka"
+    if wn_cm1 >= 1350.0:
+        return "CH₂ / CH₃ Eğilme / Karbonat (CO₃²⁻)"
+    if wn_cm1 >= 1180.0:
+        return "C–O / C–N Gerilme / Amid III / SO₄²⁻"
+    if wn_cm1 >= 900.0:
+        return "Parmak İzi: C–O–C / Si–O–Si / PO₄³⁻"
+    if wn_cm1 >= 650.0:
+        return "Parmak İzi: Aromatik =C–H Düzlem Dışı / C–Cl"
+    return "Düşük Dalga Sayısı: Metal–Oksit (M–O) / Örgü"
+
+
+def _abs_to_transmittance_pct(abs_vals: np.ndarray) -> np.ndarray:
+    """Convert Absorbance array back to downward %Transmittance curve for display."""
+    clipped = np.clip(np.asarray(abs_vals, dtype=np.float64), -0.05, 5.0)
+    return np.clip(100.0 * (10.0 ** (-clipped)), 0.0, 112.0)
+
+
+def _extract_broad_bands(
+    wn_asc: np.ndarray,
+    raw_asc: np.ndarray,
+    als_asc: np.ndarray,
+    full_span: float,
+) -> list[dict[str, Any]]:
+    """Detect broad hydrogen-bonded O–H / N–H bands (3100–3650 cm⁻¹) via light smoothing.
+
+    Neden böyle yaptık: Keskin ``find_peaks`` algoritması ve ``lam=1e5`` ALS taban düzeltmesi,
+    geniş (200–350 cm⁻¹ yarı genişlikli) O–H / N–H bantlarını bazen bastırabilir veya gürültülü
+    sırtları tek pik olarak atlayabilir. Bu tarama 3100–3650 cm⁻¹ penceresinde yumuşatılmış eğriyi
+    hem ALS hem de lokal taban referanslı ham absorbans üzerinde kontrol eder.
+    """
+    mask = (wn_asc >= 3100.0) & (wn_asc <= 3650.0)
+    indices = np.where(mask)[0]
+    if len(indices) < 12:
+        return []
+
+    win = min(21, max(5, (len(indices) // 4) * 2 + 1))
+    if win % 2 == 0:
+        win = max(5, win - 1)
+    if win >= len(indices):
+        win = len(indices) if len(indices) % 2 == 1 else len(indices) - 1
+    if win < 5:
+        return []
+
+    als_seg = savgol_filter(als_asc[indices], window_length=win, polyorder=2)
+    raw_seg = savgol_filter(raw_asc[indices], window_length=win, polyorder=2)
+    # Linear chord baseline across the 3100-3650 cm^-1 window captures broad H-bond humps
+    chord = np.linspace(float(raw_seg[0]), float(raw_seg[-1]), len(raw_seg))
+    raw_excess = np.maximum(0.0, raw_seg - chord)
+    broad_signal = np.maximum(als_seg, raw_excess * 0.85)
+
+    pks_loc, _ = find_peaks(
+        broad_signal,
+        prominence=max(0.015 * full_span, 0.008),
+        distance=max(8, len(indices) // 5),
+    )
+    if len(pks_loc) == 0:
+        best_loc = int(np.argmax(broad_signal))
+        # Also detect clear elevated broad dome peaking in interior [3130..3610]
+        if 3130.0 <= float(wn_asc[indices[best_loc]]) <= 3610.0 and float(broad_signal[best_loc]) >= max(0.03 * full_span, 0.025):
+            pks_loc = np.array([best_loc])
+
+    broad_list: list[dict[str, Any]] = []
+    max_ref = max(float(als_asc.max()), float(broad_signal.max()), 1e-6)
+    for loc_i in pks_loc.tolist():
+        g_idx = int(indices[loc_i])
+        wn_val = float(wn_asc[g_idx])
+        sig_val = float(max(als_asc[g_idx], broad_signal[loc_i]))
+        raw_val = float(raw_asc[g_idx])
+        rel_pct = min(100.0, max(0.0, (sig_val / max_ref) * 100.0))
+        broad_list.append(
+            {
+                "grid_idx": g_idx,
+                "wavenumber_cm1": round(wn_val, 1),
+                "intensity_als": round(float(als_asc[g_idx]), 4),
+                "intensity_raw": round(raw_val, 4),
+                "intensity_transmittance_pct": round(float(_abs_to_transmittance_pct(np.array([raw_val]))[0]), 2),
+                "relative_strength_pct": round(rel_pct, 1),
+                "strength": f"{_strength_label(rel_pct)} (Geniş Bant)",
+                "ir_region": classify_ir_region(wn_val, is_broad=True),
+                "is_boundary_band": False,
+                "is_broad_band": True,
+            }
+        )
+    return broad_list
+
+
+def _extract_peaks(
+    wn_asc: np.ndarray,
+    raw_asc: np.ndarray,
+    als_asc: np.ndarray,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Extract significant sharp + broad O–H/N–H + boundary lattice peaks with IR region hints."""
+    span = float(max(als_asc.max() - max(0.0, float(np.percentile(als_asc, 10))), 1e-6))
+    prom_thr = max(0.03 * span, 0.012)
+
+    pk_idx, _ = find_peaks(als_asc, prominence=prom_thr, distance=4)
+    if len(pk_idx) == 0:
+        pk_idx, _ = find_peaks(als_asc, prominence=max(0.01 * span, 0.003), distance=4)
+
+    candidate_indices = set(pk_idx.tolist())
+
+    # Capture strong metal-oxide lattice absorption rising into the ~400 cm^-1 cutoff (e.g. Ce-ZnO)
+    edge_idx: int | None = None
+    if len(als_asc) >= 6 and wn_asc[0] <= 460.0:
+        if als_asc[0] >= 0.20 and als_asc[0] > als_asc[4] * 1.15:
+            edge_idx = 0
+            candidate_indices.add(0)
+
+    broad_candidates = _extract_broad_bands(wn_asc, raw_asc, als_asc, span)
+    broad_idx_map: dict[int, dict[str, Any]] = {}
+    for bc in broad_candidates:
+        b_wn = bc["wavenumber_cm1"]
+        matched_sharp = next(
+            (i for i in candidate_indices if abs(float(wn_asc[i]) - b_wn) <= 40.0),
+            None,
+        )
+        if matched_sharp is not None:
+            broad_idx_map[matched_sharp] = bc
+        else:
+            b_idx = int(bc["grid_idx"])
+            candidate_indices.add(b_idx)
+            broad_idx_map[b_idx] = bc
+
+    max_pk_val = (
+        float(max(als_asc[i] for i in candidate_indices))
+        if candidate_indices
+        else float(max(als_asc.max(), 1e-6))
+    )
+    max_pk_val = max(max_pk_val, 1e-6)
+
+    peaks: list[dict[str, Any]] = []
+    for idx in sorted(candidate_indices, reverse=True):
+        wn_val = float(wn_asc[idx])
+        als_val = float(als_asc[idx])
+        raw_val = float(raw_asc[idx])
+        t_val = float(_abs_to_transmittance_pct(np.array([raw_val]))[0])
+        is_edge = edge_idx is not None and idx == edge_idx
+        is_broad = idx in broad_idx_map
+        rel_pct = min(100.0, max(0.0, (als_val / max_pk_val) * 100.0))
+        if is_broad and broad_idx_map[idx]["relative_strength_pct"] > rel_pct:
+            rel_pct = float(broad_idx_map[idx]["relative_strength_pct"])
+        strength_txt = _strength_label(rel_pct, is_edge=is_edge)
+        if is_broad and "Geniş Bant" not in strength_txt:
+            strength_txt = f"{strength_txt} (Geniş Bant)"
+
+        peaks.append(
+            {
+                "wavenumber_cm1": round(wn_val, 1),
+                "intensity_als": round(als_val, 4),
+                "intensity_raw": round(raw_val, 4),
+                "intensity_transmittance_pct": round(t_val, 2),
+                "relative_strength_pct": round(rel_pct, 1),
+                "strength": strength_txt,
+                "ir_region": classify_ir_region(wn_val, is_broad=is_broad),
+                "is_boundary_band": is_edge,
+                "is_broad_band": is_broad,
+            }
+        )
+
+    if len(peaks) > 22:
+        # Always preserve broad O-H/N-H and boundary bands + top strong fingerprint peaks
+        priority = [p for p in peaks if p["is_broad_band"] or p["is_boundary_band"]]
+        others = [p for p in peaks if not (p["is_broad_band"] or p["is_boundary_band"])]
+        others = sorted(others, key=lambda p: p["relative_strength_pct"], reverse=True)[: max(0, 22 - len(priority))]
+        peaks = sorted(priority + others, key=lambda p: p["wavenumber_cm1"], reverse=True)
+
+    clean_broad = [
+        {k: v for k, v in b.items() if k != "grid_idx"}
+        for b in broad_candidates
+    ]
+    return peaks, clean_broad
+
+
+def _match_peaks_two(
+    peaks_a: list[dict[str, Any]],
+    peaks_b: list[dict[str, Any]],
+    name_a: str,
+    name_b: str,
+    tol_cm1: float = 25.0,
+) -> dict[str, Any]:
+    """Match peaks between two spectra within ``±tol_cm1`` to compute Δν shifts."""
+    used_b: set[int] = set()
+    shifts: list[dict[str, Any]] = []
+    disappeared: list[dict[str, Any]] = []
+
+    for pa in peaks_a:
+        wa = pa["wavenumber_cm1"]
+        best_j = None
+        best_diff = tol_cm1 + 1.0
+        for j, pb in enumerate(peaks_b):
+            if j in used_b:
+                continue
+            diff = abs(pb["wavenumber_cm1"] - wa)
+            if diff <= tol_cm1 and diff < best_diff:
+                best_diff = diff
+                best_j = j
+        if best_j is not None:
+            used_b.add(best_j)
+            pb = peaks_b[best_j]
+            shifts.append(
+                {
+                    "ref_sample": name_a,
+                    "target_sample": name_b,
+                    "peak_ref_cm1": wa,
+                    "peak_target_cm1": pb["wavenumber_cm1"],
+                    "delta_cm1": round(pb["wavenumber_cm1"] - wa, 1),
+                    "als_ref": pa["intensity_als"],
+                    "als_target": pb["intensity_als"],
+                }
+            )
+        else:
+            disappeared.append(
+                {
+                    "source_sample": name_a,
+                    "wavenumber_cm1": wa,
+                    "intensity_als": pa["intensity_als"],
+                    "strength": pa["strength"],
+                }
+            )
+
+    new_peaks = [
+        {
+            "target_sample": name_b,
+            "wavenumber_cm1": pb["wavenumber_cm1"],
+            "intensity_als": pb["intensity_als"],
+            "strength": pb["strength"],
+        }
+        for j, pb in enumerate(peaks_b)
+        if j not in used_b
+    ]
+
+    return {
+        "matched_shifts": shifts,
+        "disappeared_peaks": disappeared,
+        "new_peaks": new_peaks,
+    }
+
+
+class FTIRAnalyzer:
+    """Loads exported production models & reference library and runs single/compare inference."""
+
+    def __init__(self, models_dir: Path | None = None, config_path: Path | None = None) -> None:
+        root = get_project_root()
+        self.cfg = load_config(config_path or (root / "config.yaml"))
+        m_dir = models_dir or (root / "models")
+
+        self.pipe_super = joblib.load(m_dir / "model_superclass.joblib")
+        self.pipe_inorg = joblib.load(m_dir / "model_inorganic_5class.joblib")
+
+        npz = np.load(m_dir / "reference_library.npz")
+        self.wn_axis: np.ndarray = npz["wn_axis"].astype(np.float64)
+        self.X_ref_unit: np.ndarray = npz["X_ref_unit"].astype(np.float64)
+
+        with (m_dir / "reference_meta.json").open("r", encoding="utf-8") as fh:
+            self.meta_payload = json.load(fh)
+        self.ref_records: list[dict[str, Any]] = self.meta_payload["records"]
+
+        prep_cfg = self.cfg["preprocessing"]
+        self.co2_low = float(prep_cfg["co2_band"]["min_wavenumber"])
+        self.co2_high = float(prep_cfg["co2_band"]["max_wavenumber"])
+        self.als_lam = float(prep_cfg["als_baseline"]["lam_ftir_default"])
+        self.als_p = float(prep_cfg["als_baseline"]["p"])
+        self.als_iter = int(prep_cfg["als_baseline"]["n_iter"])
+
+        self._co2 = CO2RegionRemover(
+            x_axis=self.wn_axis, low=self.co2_low, high=self.co2_high, x_unit="cm^-1"
+        ).fit(np.zeros((1, len(self.wn_axis))))
+        self._als = ALSBaselineCorrector(
+            lam=self.als_lam, p=self.als_p, n_iter=self.als_iter
+        ).fit(np.zeros((1, len(self.wn_axis))))
+        self._snv = SNVTransformer().fit(np.zeros((1, len(self.wn_axis))))
+
+    def _preprocess_for_display(
+        self, wn_asc: np.ndarray, abs_asc: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Interpolate onto native ~4 cm^-1 range and apply CO2 + ALS without clipping 400 cm^-1."""
+        disp_wn = _build_native_display_grid(wn_asc, step=4.0)
+        disp_raw = np.interp(disp_wn, wn_asc, abs_asc)[None, :]
+        disp_co2 = CO2RegionRemover(
+            x_axis=disp_wn, low=self.co2_low, high=self.co2_high, x_unit="cm^-1"
+        ).fit_transform(disp_raw)
+        disp_als = ALSBaselineCorrector(
+            lam=self.als_lam, p=self.als_p, n_iter=self.als_iter
+        ).fit_transform(disp_co2)
+        return disp_wn, disp_raw[0], disp_als[0]
+
+    def _find_top_dedup_matches(self, snv_1d: np.ndarray, top_k: int = 3) -> list[dict[str, Any]]:
+        """Find top-k distinct mineral/material matches by cosine similarity on ALS+SNV."""
+        q_norm = float(np.linalg.norm(snv_1d, ord=2))
+        q_unit = snv_1d / max(q_norm, 1e-12)
+        sims = self.X_ref_unit @ q_unit
+        sorted_idx = np.argsort(sims)[::-1]
+
+        top_matches: list[dict[str, Any]] = []
+        seen_names: set[str] = set()
+        for r_idx in sorted_idx.tolist():
+            rec = self.ref_records[r_idx]
+            norm_name = re.sub(r"\s*\([^)]*\)", "", rec["label"].lower()).strip()
+            if norm_name in seen_names:
+                continue
+            seen_names.add(norm_name)
+            top_matches.append(
+                {
+                    "rank": len(top_matches) + 1,
+                    "similarity": round(float(sims[r_idx]), 4),
+                    "id": rec["id"],
+                    "sample_id": rec["sample_id"],
+                    "label": rec["label"],
+                    "chem_class": rec["chem_class"],
+                    "material_superclass": rec.get("material_superclass", rec["chem_class"]),
+                    "source": rec["source"],
+                    "technique": rec["technique"],
+                    "chemical_info": format_chemical_formula(rec["chemical_info"]),
+                    "chemical_info_raw": rec["chemical_info"],
+                }
+            )
+            if len(top_matches) >= top_k:
+                break
+        return top_matches
+
+    def analyze_bytes(
+        self,
+        file_bytes: bytes,
+        filename: str,
+        ood_threshold: float = 0.70,
+    ) -> dict[str, Any]:
+        """Parse uploaded bytes, preserve native range for display/peaks, and run ML + OOD."""
+        parsed = parse_uploaded_spectrum(file_bytes, filename)
+        x_min, x_max = float(parsed.wavenumbers.min()), float(parsed.wavenumbers.max())
+
+        coverage_warning = None
+        if x_min > float(self.wn_axis[0]) or x_max < float(self.wn_axis[-1]):
+            coverage_warning = (
+                f"Yüklenen spektrum ({x_min:.1f}–{x_max:.1f} cm⁻¹) tam model aralığını "
+                f"({self.wn_axis[0]:.0f}–{self.wn_axis[-1]:.0f} cm⁻¹) kapsamıyor; "
+                "ML çıkarımı için sınır bölgeler sabit tutularak enterpolasyon yapıldı."
+            )
+
+        # 1. Native display range (preserves e.g. 399.2 cm^-1 Zn-O band without clipping)
+        disp_wn, disp_raw, disp_als = self._preprocess_for_display(
+            parsed.wavenumbers, parsed.absorbance
+        )
+        disp_trans = _abs_to_transmittance_pct(disp_raw)
+        peaks, broad_bands = _extract_peaks(disp_wn, disp_raw, disp_als)
+
+        # 2. Harmonized 452-3800 cm^-1 grid for ML models & cosine library search
+        y_grid = np.interp(self.wn_axis, parsed.wavenumbers, parsed.absorbance)[None, :]
+        y_co2 = self._co2.transform(y_grid)
+        y_als_grid = self._als.transform(y_co2)
+        y_als_snv = self._snv.transform(y_als_grid)
+        snv_1d = y_als_snv[0]
+
+        super_probs_arr = self.pipe_super.predict_proba(y_grid)[0]
+        super_classes = [str(c) for c in self.pipe_super.classes_]
+        super_probs = {
+            cls: round(float(prob), 4)
+            for cls, prob in sorted(zip(super_classes, super_probs_arr), key=lambda t: t[1], reverse=True)
+        }
+        super_pred = super_classes[int(np.argmax(super_probs_arr))]
+
+        inorg_probs_arr = self.pipe_inorg.predict_proba(y_grid)[0]
+        inorg_classes = [str(c) for c in self.pipe_inorg.classes_]
+        inorg_probs = {
+            cls: round(float(prob), 4)
+            for cls, prob in sorted(zip(inorg_classes, inorg_probs_arr), key=lambda t: t[1], reverse=True)
+        }
+        inorg_pred = inorg_classes[int(np.argmax(inorg_probs_arr))]
+
+        top_matches = self._find_top_dedup_matches(snv_1d, top_k=3)
+
+        # Class conflict check between Model 2 and Top-1 library match
+        top1_class = top_matches[0]["chem_class"] if top_matches else None
+        inorg_5_set = set(inorg_classes)
+        has_conflict = bool(
+            super_pred == "Inorganic"
+            and top1_class in inorg_5_set
+            and top1_class != inorg_pred
+        )
+        conflict_warning = (
+            f"Bant çakışması / sınıf dengesizliği uyarısı: ML alt sınıf tahmini ('{inorg_pred}') "
+            f"ile 1. kütüphane eşleşmesinin sınıfı ('{top1_class}') çelişiyor. Özellikle 900–1150 cm⁻¹ "
+            "bölgesinde Silicate / Phosphate / Sulfate bant örtüşmeleri ve eğitim setindeki sınıf dengesizliği "
+            "(Silicate: 621, Phosphate: 97) nedeniyle kütüphane eşleşmesi ile pikler birlikte değerlendirilmelidir."
+            if has_conflict
+            else None
+        )
+
+        max_sim = float(top_matches[0]["similarity"]) if top_matches else 0.0
+        is_ood = max_sim < ood_threshold
+        ood_warning = (
+            "Bu spektrum eğitim kütüphanesindeki referanslara düşük benzerlik gösteriyor; "
+            "ML tahminine ihtiyatla yaklaşın."
+            if is_ood
+            else None
+        )
+
+        return {
+            "file_info": {
+                "filename": parsed.filename,
+                "format": parsed.file_format,
+                "n_native_points": parsed.n_native_points,
+                "native_range_cm1": [round(x_min, 2), round(x_max, 2)],
+                "y_unit_detected": parsed.y_unit_detected,
+                "converted_to_absorbance": parsed.converted_to_absorbance,
+                "coverage_warning": coverage_warning,
+                "sheet_name": parsed.sheet_name,
+                "repair_note": parsed.repair_note,
+            },
+            "spectrum": {
+                "wavenumbers_cm1": np.round(disp_wn[::-1], 2).tolist(),
+                "raw_absorbance": np.round(disp_raw[::-1], 5).tolist(),
+                "raw_transmittance_pct": np.round(disp_trans[::-1], 2).tolist(),
+                "als_corrected": np.round(disp_als[::-1], 5).tolist(),
+                "grid_wavenumbers_cm1": np.round(self.wn_axis[::-1], 2).tolist(),
+                "als_snv": np.round(snv_1d[::-1], 5).tolist(),
+            },
+            "peaks": peaks,
+            "broad_bands": broad_bands,
+            "predictions": {
+                "superclass": {
+                    "predicted": super_pred,
+                    "probabilities": super_probs,
+                },
+                "inorganic_5class": {
+                    "predicted": inorg_pred,
+                    "probabilities": inorg_probs,
+                    "applicable": super_pred == "Inorganic",
+                    "note": (
+                        None
+                        if super_pred == "Inorganic"
+                        else f"Üst model bu spektrumu '{super_pred}' olarak sınıfladığı için 5-sınıflı inorganik alt tahmin ikincil bilgi amaçlıdır."
+                    ),
+                },
+            },
+            "class_conflict": {
+                "has_conflict": has_conflict,
+                "ml_class": inorg_pred,
+                "top_match_class": top1_class,
+                "warning": conflict_warning,
+            },
+            "top_matches": top_matches,
+            "ood": {
+                "max_cosine_similarity": round(max_sim, 4),
+                "threshold": ood_threshold,
+                "is_ood": is_ood,
+                "warning": ood_warning,
+            },
+        }
+
+    def compare_spectra(
+        self,
+        files: list[tuple[str, bytes]],
+    ) -> dict[str, Any]:
+        """Compare 2 or 3 FTIR spectra: overlay, cosine similarity, and peak shifts (Δν)."""
+        if not (2 <= len(files) <= 3):
+            raise SpectrumParseError(
+                f"Çoklu karşılaştırma için 2 veya 3 spektrum gerekir (gelen: {len(files)})."
+            )
+
+        parsed_list = [parse_uploaded_spectrum(b, fn) for fn, b in files]
+        overlap_lo = max(float(p.wavenumbers.min()) for p in parsed_list)
+        overlap_hi = min(4000.0, min(float(p.wavenumbers.max()) for p in parsed_list))
+        if overlap_hi - overlap_lo < 200.0:
+            raise SpectrumParseError(
+                f"Spektrumların ortak dalga sayısı aralığı çok dar ({overlap_lo:.1f}–{overlap_hi:.1f} cm⁻¹)."
+            )
+
+        n_pts = min(max(50, int(round((overlap_hi - overlap_lo) / 4.0)) + 1), MAX_DISPLAY_GRID_POINTS)
+        shared_wn = np.linspace(overlap_lo, overlap_hi, n_pts)
+
+        raw_mat = np.vstack([np.interp(shared_wn, p.wavenumbers, p.absorbance) for p in parsed_list])
+        co2_mat = CO2RegionRemover(
+            x_axis=shared_wn, low=self.co2_low, high=self.co2_high, x_unit="cm^-1"
+        ).fit_transform(raw_mat)
+        als_mat = ALSBaselineCorrector(
+            lam=self.als_lam, p=self.als_p, n_iter=self.als_iter
+        ).fit_transform(co2_mat)
+        l2_mat = VectorNormalizer("l2").fit_transform(als_mat)
+
+        cos_matrix = np.round(cosine_similarity(l2_mat), 4).tolist()
+
+        items: list[dict[str, Any]] = []
+        per_sample_peaks: list[list[dict[str, Any]]] = []
+
+        for idx, parsed in enumerate(parsed_list):
+            pks, _ = _extract_peaks(shared_wn, raw_mat[idx], als_mat[idx])
+            per_sample_peaks.append(pks)
+
+            # Quick single-spectrum library top-1 & ML summary
+            y_grid = np.interp(self.wn_axis, parsed.wavenumbers, parsed.absorbance)[None, :]
+            snv_1d = self._snv.transform(self._als.transform(self._co2.transform(y_grid)))[0]
+            top1 = self._find_top_dedup_matches(snv_1d, top_k=1)[0]
+            super_pred = str(self.pipe_super.predict(y_grid)[0])
+            inorg_pred = str(self.pipe_inorg.predict(y_grid)[0])
+
+            items.append(
+                {
+                    "index": idx,
+                    "filename": parsed.filename,
+                    "format": parsed.file_format,
+                    "sheet_name": parsed.sheet_name,
+                    "repair_note": parsed.repair_note,
+                    "y_unit_detected": parsed.y_unit_detected,
+                    "converted_to_absorbance": parsed.converted_to_absorbance,
+                    "native_range_cm1": [
+                        round(float(parsed.wavenumbers.min()), 2),
+                        round(float(parsed.wavenumbers.max()), 2),
+                    ],
+                    "raw_absorbance": np.round(raw_mat[idx][::-1], 5).tolist(),
+                    "als_corrected": np.round(als_mat[idx][::-1], 5).tolist(),
+                    "als_l2": np.round(l2_mat[idx][::-1], 5).tolist(),
+                    "peaks": pks,
+                    "ml_summary": {
+                        "superclass": super_pred,
+                        "inorganic_5class": inorg_pred,
+                        "top_match": top1,
+                    },
+                }
+            )
+
+        # Pairwise peak shifts across consecutive & component-vs-final pairs
+        pairwise_comparisons: list[dict[str, Any]] = []
+        for i in range(len(items)):
+            for j in range(i + 1, len(items)):
+                diff_info = _match_peaks_two(
+                    per_sample_peaks[i],
+                    per_sample_peaks[j],
+                    items[i]["filename"],
+                    items[j]["filename"],
+                )
+                pairwise_comparisons.append(
+                    {
+                        "pair": f"{items[i]['filename']} → {items[j]['filename']}",
+                        "cosine_similarity_als_l2": cos_matrix[i][j],
+                        **diff_info,
+                    }
+                )
+
+        # Aggregate target (last uploaded file) vs initial reference component(s) (0 .. N-2)
+        target_idx = len(items) - 1
+        target_name = items[target_idx]["filename"]
+        target_peaks = per_sample_peaks[target_idx]
+
+        # Match each peak in target against closest peak across all earlier components
+        ref_union_peaks: list[tuple[str, dict[str, Any]]] = []
+        for i in range(target_idx):
+            for p in per_sample_peaks[i]:
+                ref_union_peaks.append((items[i]["filename"], p))
+
+        matched_target_shifts: list[dict[str, Any]] = []
+        new_in_target: list[dict[str, Any]] = []
+        matched_ref_keys: set[tuple[int, int]] = set()
+
+        for pt in target_peaks:
+            wt = pt["wavenumber_cm1"]
+            best_match: tuple[int, int, str, dict[str, Any], float] | None = None
+            for i in range(target_idx):
+                for p_idx, pr in enumerate(per_sample_peaks[i]):
+                    diff = abs(wt - pr["wavenumber_cm1"])
+                    if diff <= 25.0:
+                        if best_match is None or diff < best_match[4]:
+                            best_match = (i, p_idx, items[i]["filename"], pr, diff)
+            if best_match is not None:
+                ref_i, ref_p_idx, ref_name, pr, _ = best_match
+                matched_ref_keys.add((ref_i, ref_p_idx))
+                matched_target_shifts.append(
+                    {
+                        "ref_sample": ref_name,
+                        "target_sample": target_name,
+                        "peak_ref_cm1": pr["wavenumber_cm1"],
+                        "peak_target_cm1": wt,
+                        "delta_cm1": round(wt - pr["wavenumber_cm1"], 1),
+                        "als_ref": pr["intensity_als"],
+                        "als_target": pt["intensity_als"],
+                    }
+                )
+            else:
+                new_in_target.append(
+                    {
+                        "target_sample": target_name,
+                        "wavenumber_cm1": wt,
+                        "intensity_als": pt["intensity_als"],
+                        "strength": pt["strength"],
+                    }
+                )
+
+        disappeared_from_refs: list[dict[str, Any]] = []
+        for i in range(target_idx):
+            for p_idx, pr in enumerate(per_sample_peaks[i]):
+                # Also check if any peak in target matches within +-25 cm^-1
+                has_close = any(abs(pt["wavenumber_cm1"] - pr["wavenumber_cm1"]) <= 25.0 for pt in target_peaks)
+                if not has_close and (i, p_idx) not in matched_ref_keys:
+                    disappeared_from_refs.append(
+                        {
+                            "source_sample": items[i]["filename"],
+                            "wavenumber_cm1": pr["wavenumber_cm1"],
+                            "intensity_als": pr["intensity_als"],
+                            "strength": pr["strength"],
+                        }
+                    )
+
+        return {
+            "wavenumbers_cm1": np.round(shared_wn[::-1], 2).tolist(),
+            "shared_range_cm1": [round(float(shared_wn[0]), 2), round(float(shared_wn[-1]), 2)],
+            "spectra": items,
+            "cosine_similarity_matrix": cos_matrix,
+            "target_sample": target_name,
+            "peak_comparison_summary": {
+                "matched_shifts": matched_target_shifts,
+                "disappeared_peaks": disappeared_from_refs,
+                "new_peaks": new_in_target,
+            },
+            "pairwise_comparisons": pairwise_comparisons,
+        }

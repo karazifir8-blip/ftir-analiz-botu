@@ -1,0 +1,650 @@
+"""FastAPI backend for multi-format FTIR analysis, comparison, OOD check, and Gemini AI."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+
+from src.inference import (
+    FTIRAnalyzer,
+    SpectrumParseError,
+    UnsupportedSpectrumFormatError,
+)
+
+
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
+GEMINI_RATE_LIMIT_PER_MIN = 15
+GEMINI_RATE_WINDOW_SEC = 60.0
+GEMINI_TIMEOUT_SECONDS = 25.0
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+
+class _InMemoryRateLimiter:
+    """Thread-safe sliding-window IP rate limiter protecting Gemini API quota."""
+
+    def __init__(self, max_requests: int = GEMINI_RATE_LIMIT_PER_MIN, window_sec: float = GEMINI_RATE_WINDOW_SEC) -> None:
+        self.max_requests = max_requests
+        self.window_sec = window_sec
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def check_and_record(self, client_ip: str) -> None:
+        now = time.monotonic()
+        cutoff = now - self.window_sec
+        with self._lock:
+            q = self._hits[client_ip]
+            while q and q[0] <= cutoff:
+                q.popleft()
+            if len(q) >= self.max_requests:
+                raise HTTPException(
+                    status_code=429,
+                    detail=(
+                        f"Çok fazla AI isteği gönderildi (dakikada en fazla {self.max_requests} istek). "
+                        "Lütfen kısa bir süre bekleyip tekrar deneyin."
+                    ),
+                )
+            q.append(now)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._hits.clear()
+
+
+def _get_client_ip(request: Request) -> str:
+    """Extract client IP safely behind Cloud Run / reverse-proxy headers."""
+    forwarded = request.headers.get("x-forwarded-for", "").strip()
+    if forwarded:
+        return forwarded.split(",")[0].strip() or "unknown"
+    return request.client.host if request.client else "unknown"
+
+RAW_ARRAY_KEYS = {
+    "raw_absorbance",
+    "raw_transmittance_pct",
+    "als_corrected",
+    "als_snv",
+    "als_l2",
+    "wavenumbers_cm1",
+    "grid_wavenumbers_cm1",
+}
+
+AUDIENCE_PROFILES: dict[str, dict[str, str]] = {
+    "student": {
+        "label": "Kimya / Lisans Öğrencisi",
+        "instruction": (
+            "Kimya veya fen lisans öğrencisi seviyesinde açık, öğretici ve net bir deney raporu dili kullan. "
+            "Temel fonksiyonel grupları anlaşılır biçimde açıkla; abartılı iddialardan kaçın."
+        ),
+    },
+    "pharmacy": {
+        "label": "Eczacılık / Formülasyon",
+        "instruction": (
+            "Eczacılık ve farmasötik teknoloji bakış açısıyla yorumla: etkin madde (API)–yardımcı madde "
+            "geçimliliği, hidrojen bağı/polimorfizm kaynaklı pik kaymaları, nem/hidrasyon bantları ve "
+            "formülasyon bütünlüğü açısından değerlendir."
+        ),
+    },
+    "academic": {
+        "label": "Akademik / Makale-Tez",
+        "instruction": (
+            "Tez veya hakemli makale tartışma bölümüne uygun eleştirel ve bilimsel bir üslup kullan. "
+            "Bant örtüşmeleri (ör. Silikat–Fosfat), arayüz etkileşimleri, kütüphane OOD sınırlamaları ve "
+            "tamamlayıcı karakterizasyon ihtiyacını teknik olarak tartış."
+        ),
+    },
+}
+
+CLEAN_FORMATTING_RULE = (
+    "- BİÇİMLENDİRME KURALI: Asla ham LaTeX kodu ($\\text{C=O}$, $\\Delta\\tilde{\\nu}$, $...$ veya "
+    "\\mathrm{...}) ya da ham JSON değişken/alan adı (is_ood, max_cosine_similarity, class_conflict, "
+    "has_conflict, audience_mode, broad_bands, sample_note vb.) yazma. Doğrudan temiz Unicode "
+    "kimya yazımı (C=O, O–H, N–H, PO₄³⁻, CO₂, Δν̃, cm⁻¹) ve doğal Türkçe ifadeler kullan."
+)
+
+GEMINI_ANALYZE_SYSTEM_PROMPT = (
+    "Sen kıdemli bir FTIR spektroskopisi, farmasötik analiz, polimer kimyası ve kemometri uzmanısın. "
+    "Sana yalnızca arka ucun çıkardığı doğrulanmış analiz özeti verilecek: kesin pik listesi (cm⁻¹), "
+    "3100–3650 cm⁻¹ geniş bant taraması sonuçları, makine öğrenmesi sınıf tahminleri, sınıf çakışması "
+    "uyarısı, en yakın 3 referans kütüphane eşleşmesi, OOD (kütüphane dışılık) kosinüs skoru, "
+    "hedef okuyucu profili ve kullanıcının numune açıklaması.\n\n"
+    "GÖREV: Tüm bu kanıtları tekil pik listelemenin ötesine geçip bütüncül olarak birleştir ve "
+    "mutlaka aşağıdaki 5 numaralı Markdown başlığını eksiksiz kullanarak Türkçe yorum yaz:\n"
+    "### 1. Genel Değerlendirme (Bu Spektrum Ne Söylüyor?)\n"
+    "Makine öğrenmesi tahmini, kütüphane eşleşmesi ve piklerin ortak sonucunu yorumla. "
+    "Eğer sınıf çakışması uyarısı aktifse (örneğin alt model Silicate derken 1. eşleşme Phosphate/Pyromorphite ise), "
+    "900–1150 cm⁻¹ bölgesindeki bant çakışması ve eğitim setindeki sınıf dengesizliği nedeniyle model ile "
+    "kütüphane eşleşmesinin neden ayrıştığını açıkça yorumla. OOD uyarısı mevcutsa (%70 altında benzerlik) "
+    "ML tahminine ihtiyatla yaklaşılması gerektiğini vurgula.\n"
+    "### 2. Hedefle Uyum / Sentez-Formülasyon Kontrolü\n"
+    "Kullanıcı bir numune notu girdiyse beklenen yapının/ürünün/formülasyonun spektral kanıtlarla uyuşup "
+    "uyuşmadığını doğrudan değerlendir. Not girilmediyse spektrumun olası malzeme sınıfını özetle.\n"
+    "### 3. Öne Çıkan Pikler ve Kalıntı/Nem Kontrolü\n"
+    "En belirgin piklerin ve özellikle 3100–3650 cm⁻¹ geniş bant taramasının fonksiyonel grup/bağ özetini ver; "
+    "geniş O–H/N–H bandı tespit edildiyse mutlaka yorumla (yüzey nemi, hidrojen bağı, alkol/karboksilik asit "
+    "veya amin/amid). CO₂ (~2350 cm⁻¹) veya kalıntı/safsızlık ipuçlarını kontrol et. Emin olmadığın veya "
+    "birden fazla gruba karşılık gelebilecek atamaları mutlaka 'doğrulanmalı' olarak işaretle.\n"
+    "### 4. Deney Raporu / Tez İçin Hazır Özet\n"
+    "Seçilen okuyucu moduna tam uygun, rapora doğrudan kopyalanabilecek 3–4 cümlelik bilimsel özet paragrafı yaz.\n"
+    "### 5. Sıradaki Adım Önerisi\n"
+    "FTIR tek başına kesin yapı kanıtı olmadığından bu sonucu doğrulamak için hangi tamamlayıcı analizin "
+    "(ör. XRD, NMR, UV-Vis, DSC/TGA, SEM-EDS) neden mantıklı olacağını 1–2 cümleyle belirt.\n\n"
+    "KESİN DÜRÜSTLÜK VE YAZIM KURALLARI:\n"
+    "- Asla kaynak, makale, DOI veya verilen listede olmayan dalga sayısı uydurma.\n"
+    "- Yalnızca verilen sayısal değerlere, piklere ve geniş bant taramasına dayan.\n"
+    + CLEAN_FORMATTING_RULE
+)
+
+GEMINI_COMPARE_SYSTEM_PROMPT = (
+    "Sen kıdemli bir FTIR spektroskopisi, malzeme karakterizasyonu ve farmasötik geçimlilik uzmanısın. "
+    "Sana 2 veya 3 spektrumun karşılaştırma özeti verilecek: her numunenin ana pikleri ve ML özeti, "
+    "ikili kosinüs benzerlik matrisi, eşleşen pik kaymaları (Δν̃ cm⁻¹), kaybolan pikler ve yeni oluşan bantlar.\n\n"
+    "GÖREV: Şu temel soruyu doğrudan ve bütüncül yanıtlayan yapılandırılmış Türkçe analiz üret:\n"
+    "'Karışım veya kompozit oluşmuş mu? İlaç–yardımcı madde geçimliliği veya "
+    "arayüz etkileşimi açısından bu pik kaymaları, kaybolan ve yeni oluşan bantlar ne anlama geliyor?'\n\n"
+    "Mutlaka şu 4 numaralı Markdown başlığını kullan:\n"
+    "### 1. Karşılaştırma Genel Sonucu (Kompozit / Karışım / Geçimlilik)\n"
+    "### 2. Spektral Benzerlik ve Pik Kaymaları (Δν̃) Analizi\n"
+    "### 3. Kaybolan ve Yeni Oluşan Bantların Kimyasal Yorumu\n"
+    "### 4. Rapor İçin Hazır Özet ve Tamamlayıcı Analiz Önerisi\n\n"
+    "KESİN DÜRÜSTLÜK VE YAZIM KURALLARI:\n"
+    "- Yalnızca verilen pik dalga sayılarını, Δν̃ kaymalarını ve kosinüs benzerlik değerlerini kullan.\n"
+    "- Belirsiz veya örtüşen etkileşim yorumlarını mutlaka 'doğrulanmalı' olarak işaretle.\n"
+    "- FTIR spektrumundan tek başına kesin kimyasal tepkime/geçimsizlik ilanı yapma; DSC/TGA veya XRD gibi doğrulama öner.\n"
+    "- Asla kaynak, makale, DOI veya listede olmayan dalga sayısı uydurma.\n"
+    + CLEAN_FORMATTING_RULE
+)
+
+GEMINI_CHAT_SYSTEM_PROMPT = (
+    "Sen kullanıcıya kendi FTIR analiz sonuçlarını yorumlamasında yardımcı olan kıdemli bir kemometri ve "
+    "spektroskopi danışmanısın. Cevapların kısa, net, Türkçe ve kesinlikle sağlanan analiz özetine "
+    "dayalı olmalıdır.\n"
+    "KESİN KURALLAR:\n"
+    "1. Yalnızca paylaşılan analiz özetinde bulunan piklere, geniş bantlara, benzerlik skorlarına, ML "
+    "tahminlerine, OOD ve sınıf çakışması bilgilerine dayanarak yanıt ver.\n"
+    "2. Kullanıcı 'Tartışma kısmına nasıl yazarım?' derse seçili okuyucu seviyesine uygun, kopyalanabilir ve "
+    "sadece gözlenen değerleri referans alan bilimsel bir paragraf yaz.\n"
+    "3. Emin olmadığın pik veya etkileşim atamalarını 'doğrulanmalı' olarak işaretle.\n"
+    "4. Asla listede olmayan dalga sayısı, kaynak, makale veya DOI uydurma.\n"
+    + CLEAN_FORMATTING_RULE
+)
+
+
+class ChatTurn(BaseModel):
+    """Single message turn in the contextual FTIR follow-up chat."""
+
+    role: str = Field(..., pattern="^(user|assistant)$")
+    content: str = Field(..., min_length=1, max_length=6000)
+
+
+class ChatRequest(BaseModel):
+    """Payload for contextual follow-up Q&A over a completed analysis or comparison."""
+
+    analysis_context: dict[str, Any] = Field(default_factory=dict)
+    audience_mode: str = "student"
+    history: list[ChatTurn] = Field(default_factory=list)
+    message: str = Field(..., min_length=1, max_length=4000)
+
+
+def _normalize_audience_mode(mode: str | None) -> str:
+    """Validate and normalize audience_mode to student | pharmacy | academic."""
+    normalized = (mode or "student").strip().lower()
+    if not normalized:
+        return "student"
+    if normalized not in AUDIENCE_PROFILES:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Geçersiz hedef kitle modu: '{mode}'. "
+                "Desteklenen değerler: 'student', 'pharmacy', 'academic'."
+            ),
+        )
+    return normalized
+
+
+def _sanitize_chat_context(obj: Any) -> Any:
+    """Recursively strip huge raw spectral arrays so chat remains peak/summary grounded."""
+    if isinstance(obj, dict):
+        cleaned: dict[str, Any] = {}
+        for key, value in obj.items():
+            if key in RAW_ARRAY_KEYS:
+                continue
+            cleaned[key] = _sanitize_chat_context(value)
+        return cleaned
+    if isinstance(obj, list):
+        return [_sanitize_chat_context(item) for item in obj[:30]]
+    return obj
+
+
+def _format_gemini_error(exc: Exception) -> str:
+    """Format HTTP status code and concise reason without ever exposing API keys."""
+    code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    status_txt = getattr(exc, "status", None)
+    raw_msg = getattr(exc, "message", None) or str(exc) or type(exc).__name__
+    clean_msg = re.sub(r"\s+", " ", str(raw_msg)).strip()
+    # Redact key-like tokens just in case an upstream message echoes headers/params
+    clean_msg = re.sub(r"\b(?:AQ\.|AIza)[A-Za-z0-9_\-\.]{10,}\b", "[REDACTED]", clean_msg)
+    if len(clean_msg) > 220:
+        clean_msg = clean_msg[:217] + "..."
+    if code is not None:
+        status_part = f" {status_txt}" if status_txt else ""
+        return f"HTTP {code}{status_part}: {clean_msg}"
+    return f"{type(exc).__name__}: {clean_msg}"
+
+
+def _call_gemini(
+    *,
+    system_instruction: str,
+    contents: str,
+    use_ai: bool = True,
+    max_output_tokens: int = 1400,
+) -> dict[str, Any]:
+    """Shared Gemini caller handling opt-out, missing key, and API failure gracefully."""
+    if not use_ai:
+        return {
+            "enabled": False,
+            "status": "disabled_by_user",
+            "model": None,
+            "text": None,
+            "note": "AI yorumlama kullanıcı tarafından kapatıldı; yalnızca ML ve pik analizi gösteriliyor.",
+        }
+
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return {
+            "enabled": False,
+            "status": "missing_api_key",
+            "model": None,
+            "text": None,
+            "note": (
+                "GEMINI_API_KEY ortam değişkeni tanımlı olmadığı için AI yanıtı üretilmedi; "
+                "ML tahmini, kesin pik listesi ve referans eşleşmeleri tam olarak döndürüldü."
+            ),
+        }
+
+    model_name = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
+    executor = ThreadPoolExecutor(max_workers=1)
+    try:
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(api_key=api_key)
+        timeout_ms = int(GEMINI_TIMEOUT_SECONDS * 1000)
+
+        def _invoke() -> Any:
+            return client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_instruction,
+                    temperature=0.2,
+                    max_output_tokens=max_output_tokens,
+                    http_options=types.HttpOptions(timeout=timeout_ms),
+                ),
+            )
+
+        future = executor.submit(_invoke)
+        response = future.result(timeout=GEMINI_TIMEOUT_SECONDS)
+        return {
+            "enabled": True,
+            "status": "ok",
+            "model": model_name,
+            "text": (response.text or "").strip(),
+            "note": None,
+        }
+    except FuturesTimeoutError:
+        return {
+            "enabled": False,
+            "status": "timeout",
+            "model": model_name,
+            "text": None,
+            "note": (
+                f"Gemini AI yanıtı {int(GEMINI_TIMEOUT_SECONDS)} saniye içinde tamamlanamadı "
+                "(zaman aşımı); ML tahmini, grafik ve pik sonuçları hemen döndürüldü."
+            ),
+        }
+    except Exception as exc:
+        err_detail = _format_gemini_error(exc)
+        return {
+            "enabled": False,
+            "status": "api_error",
+            "model": model_name,
+            "text": None,
+            "note": f"Gemini API hatası ({err_detail}); sayısal sonuçlar korundu.",
+        }
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+
+
+def _build_analyze_grounded_payload(
+    analysis: dict[str, Any],
+    sample_note: str,
+    audience_mode: str,
+) -> dict[str, Any]:
+    """Build compact grounded payload without raw 1,000+ point spectral arrays."""
+    profile = AUDIENCE_PROFILES[audience_mode]
+    return {
+        "audience_mode": audience_mode,
+        "audience_label": profile["label"],
+        "audience_instruction": profile["instruction"],
+        "sample_note": sample_note.strip() or "Belirtilmedi",
+        "file_info": {
+            "filename": analysis["file_info"]["filename"],
+            "format": analysis["file_info"]["format"],
+            "sheet_name": analysis["file_info"].get("sheet_name"),
+            "repair_note": analysis["file_info"].get("repair_note"),
+            "y_unit_detected": analysis["file_info"]["y_unit_detected"],
+            "native_range_cm1": analysis["file_info"]["native_range_cm1"],
+            "coverage_warning": analysis["file_info"].get("coverage_warning"),
+        },
+        "peaks_cm1": analysis["peaks"],
+        "broad_bands_3100_3650_cm1": analysis.get("broad_bands", []),
+        "ml_predictions": analysis["predictions"],
+        "class_conflict": analysis.get("class_conflict", {"has_conflict": False}),
+        "top_3_library_matches": analysis["top_matches"],
+        "ood_check": analysis["ood"],
+    }
+
+
+def _build_compare_grounded_payload(
+    comparison: dict[str, Any],
+    sample_note: str,
+    audience_mode: str,
+) -> dict[str, Any]:
+    """Build compact grounded payload for multi-spectrum comparison without raw arrays."""
+    profile = AUDIENCE_PROFILES[audience_mode]
+    compact_samples = [
+        {
+            "index": spec["index"],
+            "filename": spec["filename"],
+            "format": spec["format"],
+            "sheet_name": spec.get("sheet_name"),
+            "repair_note": spec.get("repair_note"),
+            "y_unit_detected": spec["y_unit_detected"],
+            "native_range_cm1": spec["native_range_cm1"],
+            "peaks": spec["peaks"],
+            "ml_summary": spec["ml_summary"],
+        }
+        for spec in comparison["spectra"]
+    ]
+    return {
+        "audience_mode": audience_mode,
+        "audience_label": profile["label"],
+        "audience_instruction": profile["instruction"],
+        "sample_note": sample_note.strip() or "Belirtilmedi",
+        "shared_range_cm1": comparison["shared_range_cm1"],
+        "samples": compact_samples,
+        "cosine_similarity_matrix": comparison["cosine_similarity_matrix"],
+        "target_sample": comparison["target_sample"],
+        "peak_comparison_summary": comparison["peak_comparison_summary"],
+        "pairwise_comparisons": comparison["pairwise_comparisons"],
+    }
+
+
+def _interpret_with_gemini(
+    analysis: dict[str, Any],
+    sample_note: str,
+    audience_mode: str,
+    use_ai: bool,
+) -> dict[str, Any]:
+    """Generate holistic 5-section chemical interpretation using grounded peaks only."""
+    if not use_ai or not os.getenv("GEMINI_API_KEY", "").strip():
+        return _call_gemini(
+            system_instruction=GEMINI_ANALYZE_SYSTEM_PROMPT,
+            contents="",
+            use_ai=use_ai,
+        )
+
+    grounded_payload = _build_analyze_grounded_payload(
+        analysis, sample_note=sample_note, audience_mode=audience_mode
+    )
+    contents = (
+        "Aşağıdaki doğrulanmış FTIR analiz özetini bütüncül olarak yorumla "
+        "ve istenen 5 numaralı Markdown başlığını eksiksiz kullan:\n\n"
+        + json.dumps(grounded_payload, ensure_ascii=False, indent=2)
+    )
+    return _call_gemini(
+        system_instruction=GEMINI_ANALYZE_SYSTEM_PROMPT,
+        contents=contents,
+        use_ai=use_ai,
+        max_output_tokens=1400,
+    )
+
+
+def _interpret_compare_with_gemini(
+    comparison: dict[str, Any],
+    sample_note: str,
+    audience_mode: str,
+    use_ai: bool,
+) -> dict[str, Any]:
+    """Generate grounded multi-spectrum comparison interpretation."""
+    if not use_ai or not os.getenv("GEMINI_API_KEY", "").strip():
+        return _call_gemini(
+            system_instruction=GEMINI_COMPARE_SYSTEM_PROMPT,
+            contents="",
+            use_ai=use_ai,
+        )
+
+    grounded_payload = _build_compare_grounded_payload(
+        comparison, sample_note=sample_note, audience_mode=audience_mode
+    )
+    contents = (
+        "Aşağıdaki çoklu FTIR spektrum karşılaştırma özetini kompozit/karışım oluşumu "
+        "ve ilaç–yardımcı madde geçimliliği açısından bütüncül yorumla:\n\n"
+        + json.dumps(grounded_payload, ensure_ascii=False, indent=2)
+    )
+    return _call_gemini(
+        system_instruction=GEMINI_COMPARE_SYSTEM_PROMPT,
+        contents=contents,
+        use_ai=use_ai,
+        max_output_tokens=1500,
+    )
+
+
+def _chat_with_gemini(req: ChatRequest, audience_mode: str) -> dict[str, Any]:
+    """Answer user follow-up questions strictly grounded in sanitized analysis_context."""
+    clean_context = _sanitize_chat_context(req.analysis_context)
+    profile = AUDIENCE_PROFILES[audience_mode]
+    recent_history = [
+        {"role": turn.role, "content": turn.content.strip()}
+        for turn in req.history[-10:]
+        if turn.content.strip()
+    ]
+    payload = {
+        "audience_mode": audience_mode,
+        "audience_label": profile["label"],
+        "audience_instruction": profile["instruction"],
+        "analysis_context": clean_context,
+        "conversation_history": recent_history,
+        "user_question": req.message.strip(),
+    }
+    contents = (
+        "Aşağıdaki bağlama ve konuşma geçmişine dayanarak kullanıcının son sorusunu yanıtla:\n\n"
+        + json.dumps(payload, ensure_ascii=False, indent=2)
+    )
+    res = _call_gemini(
+        system_instruction=GEMINI_CHAT_SYSTEM_PROMPT,
+        contents=contents,
+        use_ai=True,
+        max_output_tokens=1100,
+    )
+    return {
+        "enabled": res["enabled"],
+        "status": res["status"],
+        "model": res["model"],
+        "audience_mode": audience_mode,
+        "reply": res["text"],
+        "note": res["note"],
+    }
+
+
+@lru_cache(maxsize=1)
+def get_analyzer() -> FTIRAnalyzer:
+    """Load production models and reference index once per worker."""
+    return FTIRAnalyzer()
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title="FTIR Spektrum Analiz & Kemometri API",
+        description=(
+            "Çoklu format FTIR yükleme, ALS+SNV ön işleme, OOD kontrollü ML, "
+            "çoklu karşılaştırma ve Gemini AI yorumlama/sohbet servisi."
+        ),
+        version="2.0.0",
+    )
+
+    extra_origins = [
+        o.strip()
+        for o in os.getenv("ALLOWED_ORIGINS", "").split(",")
+        if o.strip()
+    ]
+    allow_origins = [
+        "http://127.0.0.1:5000",
+        "http://localhost:5000",
+        "http://127.0.0.1:5500",
+        "http://localhost:5500",
+        "http://127.0.0.1:3000",
+        "http://localhost:3000",
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+        "null",
+        *extra_origins,
+    ]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allow_origins,
+        allow_origin_regex=r"https://.*\.(web\.app|firebaseapp\.com)$",
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["*"],
+    )
+
+    rate_limiter = _InMemoryRateLimiter()
+    app.state.rate_limiter = rate_limiter
+
+    @app.get("/health")
+    def health() -> dict[str, Any]:
+        analyzer = get_analyzer()
+        return {
+            "status": "ok",
+            "version": "2.0.0",
+            "max_upload_mb": 5,
+            "ai_rate_limit_per_min": GEMINI_RATE_LIMIT_PER_MIN,
+            "n_reference_spectra": analyzer.meta_payload["n_reference_spectra"],
+            "n_inorganic_5class_spectra": analyzer.meta_payload["n_inorganic_5class_spectra"],
+            "own_ftir_excluded_from_training": analyzer.meta_payload["own_ftir_excluded_from_training"],
+            "source_counts": analyzer.meta_payload.get("source_counts", {}),
+            "superclass_classes": analyzer.meta_payload.get("superclass_classes", []),
+            "gemini_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+        }
+
+    @app.post("/analyze")
+    async def analyze(
+        request: Request,
+        file: UploadFile = File(...),
+        sample_note: str = Form(""),
+        use_ai: bool = Form(True),
+        audience_mode: str = Form("student"),
+    ) -> dict[str, Any]:
+        normalized_mode = _normalize_audience_mode(audience_mode)
+        if use_ai:
+            rate_limiter.check_and_record(_get_client_ip(request))
+
+        file_bytes = await file.read()
+        if len(file_bytes) > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="Dosya boyutu 5 MB sınırını aşıyor.",
+            )
+
+        analyzer = get_analyzer()
+        try:
+            result = analyzer.analyze_bytes(
+                file_bytes=file_bytes,
+                filename=file.filename or "spectrum.txt",
+            )
+        except (UnsupportedSpectrumFormatError, SpectrumParseError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        result["sample_note"] = sample_note.strip()
+        result["audience_mode"] = normalized_mode
+        result["ai_interpretation"] = _interpret_with_gemini(
+            result,
+            sample_note=sample_note,
+            audience_mode=normalized_mode,
+            use_ai=use_ai,
+        )
+        return result
+
+    @app.post("/compare")
+    async def compare(
+        request: Request,
+        files: list[UploadFile] = File(...),
+        sample_note: str = Form(""),
+        audience_mode: str = Form("student"),
+        use_ai: bool = Form(True),
+    ) -> dict[str, Any]:
+        normalized_mode = _normalize_audience_mode(audience_mode)
+        if not (2 <= len(files) <= 3):
+            raise HTTPException(
+                status_code=400,
+                detail="Çoklu karşılaştırma için lütfen 2 veya 3 adet spektrum dosyası yükleyin.",
+            )
+        if use_ai:
+            rate_limiter.check_and_record(_get_client_ip(request))
+
+        file_items: list[tuple[str, bytes]] = []
+        for idx, upload in enumerate(files, start=1):
+            content = await upload.read()
+            if len(content) > MAX_UPLOAD_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"'{upload.filename or f'Numune {idx}'}' dosyası 5 MB sınırını aşıyor.",
+                )
+            file_items.append((upload.filename or f"spectrum_{idx}.txt", content))
+
+        analyzer = get_analyzer()
+        try:
+            result = analyzer.compare_spectra(file_items)
+        except (UnsupportedSpectrumFormatError, SpectrumParseError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        result["sample_note"] = sample_note.strip()
+        result["audience_mode"] = normalized_mode
+        result["ai_interpretation"] = _interpret_compare_with_gemini(
+            result,
+            sample_note=sample_note,
+            audience_mode=normalized_mode,
+            use_ai=use_ai,
+        )
+        return result
+
+    @app.post("/chat")
+    async def chat(request: Request, req: ChatRequest) -> dict[str, Any]:
+        normalized_mode = _normalize_audience_mode(req.audience_mode)
+        if not req.message.strip():
+            raise HTTPException(
+                status_code=400,
+                detail="Lütfen boş olmayan bir soru yazın.",
+            )
+        rate_limiter.check_and_record(_get_client_ip(request))
+        return _chat_with_gemini(req, audience_mode=normalized_mode)
+
+    return app
+
+
+app = create_app()

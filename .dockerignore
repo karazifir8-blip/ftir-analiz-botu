@@ -1,0 +1,16 @@
+.env
+.env.*
+data/
+reports/
+notebooks/
+tests/
+web/
+.pytest_cache/
+__pycache__/
+*.pyc
+*.log
+*.bat
+.git/
+.venv/
+venv/
+env/

@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FTIR Spektrum Analizörü v2 | Kemometri &amp; AI</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="hero">
+    <div class="container hero-inner">
+      <div>
+        <div id="hero-ref-summary" class="eyebrow">TÜBİTAK 2209-A &bull; Genişletilmiş Açık ATR-FTIR Kütüphanesi &bull; v2</div>
+        <h1>FTIR Spektrum Analizörü</h1>
+        <p class="subtitle">
+          Çoklu format spektrum yükleme, bütüncül sonuç yorumlama, çoklu numune karşılaştırma ve bağlamlı Gemini AI sohbeti
+        </p>
+      </div>
+      <div id="api-status-badge" class="status-pill status-checking">API kontrol ediliyor...</div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <nav class="mode-tabs" role="tablist" aria-label="Analiz Modu">
+      <button
+        id="tab-single"
+        type="button"
+        class="tab-btn active"
+        data-tab="single"
+        role="tab"
+        aria-selected="true"
+      >
+        Tekli Spektrum Analizi
+      </button>
+      <button
+        id="tab-compare"
+        type="button"
+        class="tab-btn"
+        data-tab="compare"
+        role="tab"
+        aria-selected="false"
+      >
+        Çoklu Karşılaştırma (2–3 Numune)
+      </button>
+    </nav>
+
+    <!-- TEKLİ SPEKTRUM MODU -->
+    <div id="single-pane" class="tab-pane">
+      <section class="card upload-card">
+        <div class="card-header">
+          <h2>1. Tekli Spektrum Yükle</h2>
+          <span class="badge-muted">Desteklenen: .txt, .csv, .tsv, .asc, .dpt, .xlsx, .xls, .dx, .jdx</span>
+        </div>
+
+        <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Spektrum dosyası yükle">
+          <input
+            id="file-input"
+            type="file"
+            accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx"
+            hidden
+          />
+          <div class="drop-icon">📈</div>
+          <p class="drop-title">Dosyanızı buraya sürükleyip bırakın veya seçmek için tıklayın</p>
+          <p id="selected-file-label" class="drop-hint">Henüz dosya seçilmedi</p>
+        </div>
+
+        <div class="controls-grid v2-controls-grid">
+          <div class="field-group">
+            <label for="sample-note">Numune Açıklaması / Hedef Yapı Notu (Opsiyonel)</label>
+            <input
+              id="sample-note"
+              type="text"
+              placeholder="Örn: Sentezlediğim Ce-ZnO / Ag3PO4 nanokompozit veya Parasetamol + PVP"
+              maxlength="300"
+            />
+          </div>
+
+          <div class="field-group">
+            <label for="audience-mode">Yorum Seviyesi / Alan Modu</label>
+            <select id="audience-mode">
+              <option value="student" selected>Kimya / Lisans Öğrencisi</option>
+              <option value="pharmacy">Eczacılık / Formülasyon</option>
+              <option value="academic">Akademik / Makale-Tez</option>
+            </select>
+          </div>
+
+          <div class="field-group checkbox-group">
+            <label class="checkbox-label" for="use-ai-checkbox">
+              <input id="use-ai-checkbox" type="checkbox" checked />
+              <span>Gemini AI ile bütüncül yorum üret</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="button-row">
+          <button id="analyze-btn" class="btn btn-primary" type="button" disabled>
+            Spektrumu Analiz Et
+          </button>
+          <button id="sample-son-btn" class="btn btn-secondary" type="button">
+            Örnek TÜBİTAK Spektrumu Dene (son ürün)
+          </button>
+          <button id="sample-cezno-btn" class="btn btn-outline" type="button">
+            Örnek Dene: CeZnO
+          </button>
+        </div>
+
+        <div id="error-banner" class="alert alert-error hidden" role="alert"></div>
+        <div id="loading-banner" class="alert alert-info hidden">
+          Spektrum okunuyor, ALS+SNV ön işlemesi uygulanıyor, sınıf tutarlılığı kontrol ediliyor ve AI yorumu hazırlanıyor...
+        </div>
+      </section>
+
+      <div id="results-section" class="results-section hidden">
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2 id="spectrum-card-title">2. İnteraktif FTIR Spektrumu</h2>
+              <p id="file-meta-summary" class="meta-line"></p>
+            </div>
+            <div class="header-actions no-print">
+              <div class="view-toggle" role="group" aria-label="Spektrum görünümü">
+                <button type="button" class="toggle-btn active" data-view="als">ALS Düzeltilmiş</button>
+                <button type="button" class="toggle-btn" data-view="raw">Ham Absorbans</button>
+                <button type="button" class="toggle-btn" data-view="transmittance">Ham %T</button>
+                <button type="button" class="toggle-btn" data-view="snv">ALS + SNV (Izgara)</button>
+              </div>
+              <button id="print-report-btn" class="btn btn-outline btn-sm" type="button">PDF / Yazdır</button>
+            </div>
+          </div>
+          <div id="repair-note-banner" class="alert alert-info hidden"></div>
+          <div id="coverage-warning-banner" class="alert alert-warning hidden"></div>
+          <div id="spectrum-plot" class="plot-box"></div>
+        </section>
+
+        <div class="two-col-grid">
+          <section class="card">
+            <div class="card-header">
+              <h2>3. ML Kimyasal Sınıf Tahmini</h2>
+            </div>
+            <div id="class-conflict-banner" class="alert alert-warning hidden"></div>
+            <div id="ml-prediction-content"></div>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <h2>4. OOD (Kütüphane Dışılık) Güven Göstergesi</h2>
+            </div>
+            <div id="ood-content"></div>
+          </section>
+        </div>
+
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>5. En Yakın 3 Kütüphane Eşleşmesi (Kosinüs Benzerliği)</h2>
+              <p class="meta-line">Tekrarlı mineral kayıtları tekilleştirilmiş, formüller kimyasal alt simge ile biçimlendirilmiştir.</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table id="matches-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Benzerlik</th>
+                  <th>Referans Adı</th>
+                  <th>Kimyasal Sınıf</th>
+                  <th>Kaynak</th>
+                  <th>Teknik</th>
+                  <th>Kimyasal Bilgi</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+
+        <div class="two-col-grid">
+          <section class="card">
+            <div class="card-header">
+              <h2>6. Tespit Edilen Kesin Pikler &amp; Geniş Bantlar</h2>
+              <div class="header-actions">
+                <span class="badge-muted">find_peaks + 3100–3650 cm⁻¹ tarama</span>
+                <button id="export-peaks-csv-btn" class="btn btn-outline btn-sm no-print" type="button">CSV İndir</button>
+              </div>
+            </div>
+            <div class="table-wrap peaks-scroll">
+              <table id="peaks-table">
+                <thead>
+                  <tr>
+                    <th>Dalga Sayısı (cm⁻¹)</th>
+                    <th>ALS Şiddet</th>
+                    <th>Ham Şiddet</th>
+                    <th>Bağıl Güç</th>
+                    <th>Seviye</th>
+                    <th>Olası IR Bölgesi</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <h2>7. Gemini AI Bütüncül Kimyasal Yorum</h2>
+              <span id="ai-model-badge" class="badge-muted">5 Bölümlü Sentez Yorumu</span>
+            </div>
+            <div id="ai-content" class="ai-body"></div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- ÇOKLU SPEKTRUM KARŞILAŞTIRMA MODU -->
+    <div id="compare-pane" class="tab-pane hidden">
+      <section class="card upload-card">
+        <div class="card-header">
+          <h2>1. Çoklu Spektrum Yükle (2–3 Numune)</h2>
+          <span class="badge-muted">Örn: Bileşen A + Bileşen B + Son Ürün / Karışım</span>
+        </div>
+
+        <div
+          id="compare-drop-zone"
+          class="drop-zone"
+          tabindex="0"
+          role="button"
+          aria-label="2 veya 3 spektrum dosyası seç"
+        >
+          <input
+            id="compare-file-input"
+            type="file"
+            multiple
+            accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx"
+            hidden
+          />
+          <div class="drop-icon">🧪</div>
+          <p class="drop-title">2 veya 3 spektrum dosyasını buraya sürükleyin ya da tıklayıp seçin</p>
+          <p id="compare-selected-label" class="drop-hint">Son yüklenen dosya hedef/karışım numunesi olarak karşılaştırılır.</p>
+        </div>
+
+        <div id="compare-file-chips" class="file-chips hidden"></div>
+
+        <div class="controls-grid v2-controls-grid">
+          <div class="field-group">
+            <label for="compare-sample-note">Karşılaştırma / Formülasyon Notu (Opsiyonel)</label>
+            <input
+              id="compare-sample-note"
+              type="text"
+              placeholder="Örn: CeZnO + Ag3PO4 fiziksel karışımı vs hidrotermal nanokompozit / API+eksipiyan"
+              maxlength="300"
+            />
+          </div>
+
+          <div class="field-group">
+            <label for="compare-audience-mode">Yorum Seviyesi / Alan Modu</label>
+            <select id="compare-audience-mode">
+              <option value="student" selected>Kimya / Lisans Öğrencisi</option>
+              <option value="pharmacy">Eczacılık / Formülasyon</option>
+              <option value="academic">Akademik / Makale-Tez</option>
+            </select>
+          </div>
+
+          <div class="field-group checkbox-group">
+            <label class="checkbox-label" for="compare-use-ai-checkbox">
+              <input id="compare-use-ai-checkbox" type="checkbox" checked />
+              <span>Gemini AI ile geçimlilik/kompozit yorumu üret</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="button-row">
+          <button id="compare-btn" class="btn btn-primary" type="button" disabled>
+            Spektrumları Karşılaştır
+          </button>
+          <button id="compare-demo-btn" class="btn btn-secondary" type="button">
+            Örnek Dene: CeZnO + Ag₃PO₄ + Son Ürün
+          </button>
+          <button id="compare-clear-btn" class="btn btn-outline" type="button">
+            Seçimi Temizle
+          </button>
+        </div>
+
+        <div id="compare-error-banner" class="alert alert-error hidden" role="alert"></div>
+        <div id="compare-loading-banner" class="alert alert-info hidden">
+          Spektrumlar ortak dalga sayısı aralığına hizalanıyor, ikili kosinüs benzerlikleri ve Δν̃ pik kaymaları hesaplanıyor...
+        </div>
+      </section>
+
+      <div id="compare-results-section" class="results-section hidden">
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>2. Üst Üste FTIR Karşılaştırma Grafiği</h2>
+              <p id="compare-meta-summary" class="meta-line"></p>
+            </div>
+            <div class="header-actions no-print">
+              <div class="view-toggle" role="group" aria-label="Karşılaştırma görünümü">
+                <button type="button" class="compare-toggle-btn active" data-cview="als_corrected">ALS Düzeltilmiş</button>
+                <button type="button" class="compare-toggle-btn" data-cview="raw_absorbance">Ham Absorbans</button>
+                <button type="button" class="compare-toggle-btn" data-cview="als_l2">ALS + L2 Normalize</button>
+              </div>
+              <button id="compare-print-btn" class="btn btn-outline btn-sm" type="button">PDF / Yazdır</button>
+            </div>
+          </div>
+          <div id="compare-repair-banner" class="alert alert-info hidden"></div>
+          <div id="compare-plot" class="plot-box"></div>
+        </section>
+
+        <div class="two-col-grid">
+          <section class="card">
+            <div class="card-header">
+              <h2>3. İkili Kosinüs Benzerliği Matrisi (ALS + L2)</h2>
+            </div>
+            <div id="compare-matrix-wrap" class="table-wrap"></div>
+            <div id="compare-samples-summary" class="compare-samples-summary"></div>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <h2>4. Pik Kaymaları (Δν̃), Kaybolan &amp; Yeni Bantlar</h2>
+            </div>
+            <div id="compare-shifts-content"></div>
+          </section>
+        </div>
+
+        <section class="card">
+          <div class="card-header">
+            <h2>5. Gemini AI Kompozit &amp; Geçimlilik Yorumu</h2>
+            <span id="compare-ai-badge" class="badge-muted">Çoklu Spektrum Sentezi</span>
+          </div>
+          <div id="compare-ai-content" class="ai-body"></div>
+        </section>
+      </div>
+    </div>
+
+    <!-- BAĞLAMLI AI SOHBET KUTUSU -->
+    <section id="chat-card" class="card chat-card hidden">
+      <div class="card-header">
+        <div>
+          <h2>Sonuçlar Üzerinden AI ile Sohbet Et</h2>
+          <p id="chat-context-badge" class="meta-line">Yüklü spektrum özetiyle soru-cevap</p>
+        </div>
+        <button id="chat-clear-btn" class="btn btn-outline btn-sm" type="button">Sohbeti Temizle</button>
+      </div>
+
+      <div class="quick-prompts" role="group" aria-label="Hazır sorular">
+        <button
+          type="button"
+          class="quick-prompt-btn"
+          data-prompt="Bu sonucu deney raporumun 'Tartışma' kısmına nasıl yazarım?"
+        >
+          Bu sonucu deney raporumun 'Tartışma' kısmına nasıl yazarım?
+        </button>
+        <button
+          type="button"
+          class="quick-prompt-btn"
+          data-prompt="ML tahmini ile kütüphane eşleşmesi neden böyle çıktı?"
+        >
+          ML tahmini ile kütüphane eşleşmesi neden böyle çıktı?
+        </button>
+        <button
+          type="button"
+          class="quick-prompt-btn"
+          data-prompt="Numunemde safsızlık, nem veya tepkimeye girmemiş madde izi var mı?"
+        >
+          Numunemde safsızlık, nem veya tepkimeye girmemiş madde izi var mı?
+        </button>
+        <button
+          type="button"
+          class="quick-prompt-btn"
+          data-prompt="Bu sonucu doğrulamak için hangi ek analizi yapmalıyım?"
+        >
+          Bu sonucu doğrulamak için hangi ek analizi yapmalıyım?
+        </button>
+      </div>
+
+      <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
+
+      <div id="chat-error-banner" class="alert alert-error hidden" role="alert"></div>
+
+      <form id="chat-form" class="chat-input-row">
+        <input
+          id="chat-input"
+          type="text"
+          placeholder="Örn: 1005 cm⁻¹ bandının hangi gruptan gelme olasılığı daha yüksek?"
+          maxlength="2000"
+          autocomplete="off"
+        />
+        <button id="chat-send-btn" class="btn btn-primary" type="submit">Gönder</button>
+      </form>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div id="footer-ref-summary">FTIR Kemometri Portföy Projesi v2 &bull; Eğitim verisi: açık ATR-FTIR referans kütüphanesi &bull; Kendi TÜBİTAK ölçümleri eğitimden hariç tutulmuştur.</div>
+      <div class="disclaimer">
+        Bu araç eğitim, keşifsel analiz ve ön değerlendirme amaçlıdır; farmakope (EP/USP) veya endüstriyel kalite kontrol onayı yerine geçmez.
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
