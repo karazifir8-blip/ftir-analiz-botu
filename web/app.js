@@ -1,7 +1,7 @@
 // Render.com canlı backend URL'nizi dağıtımdan sonra PROD_API_URL içine yazın
 // (Örn: "https://ftir-analyzer-api.onrender.com").
 // Yerelde (localhost / 127.0.0.1) otomatik olarak http://127.0.0.1:8000 kullanılır.
-const PROD_API_URL = "";
+const PROD_API_URL = "https://ftir-analyzer-api.onrender.com";
 const IS_LOCAL_HOST = ["127.0.0.1", "localhost", ""].includes(window.location.hostname);
 const API_BASE_URL = IS_LOCAL_HOST
   ? "http://127.0.0.1:8000"
