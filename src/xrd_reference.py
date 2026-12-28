@@ -1242,12 +1242,25 @@ def match_xrd_phases(
         denom = float(np.linalg.norm(obs_v) * np.linalg.norm(ref_v))
         int_cos = float(np.dot(obs_v, ref_v) / denom) if denom > 1e-12 else 0.0
 
-        score = float(
-            min(
-                1.0,
-                0.45 * weighted_recall + 0.25 * major_coverage + 0.15 * int_cos + 0.15 * hit_ratio,
-            )
+        # Penalize exotic 2-3 peak phases that coincidentally overlap weak noise ripples
+        # without explaining strong observed reflections.
+        max_obs_matched = float(np.max(best_obs_i[hit_mask])) / 100.0
+        major_hit_mask = hit_mask[:n_major_window]
+        mean_obs_at_major = (
+            float(np.mean(best_obs_i[:n_major_window][major_hit_mask])) / 100.0
+            if np.any(major_hit_mask)
+            else 0.0
         )
+        raw_score = (
+            0.38 * weighted_recall
+            + 0.22 * major_coverage
+            + 0.15 * int_cos
+            + 0.10 * hit_ratio
+            + 0.15 * min(1.0, mean_obs_at_major / 0.60)
+        )
+        obs_strength_gate = 0.35 + 0.65 * min(1.0, max_obs_matched / 0.25)
+        peak_count_gate = 0.80 + 0.20 * min(1.0, n_hits / 4.0)
+        score = float(min(1.0, raw_score * obs_strength_gate * peak_count_gate))
         mean_err = float(np.mean(best_diffs[hit_mask]))
         if score < 0.24:
             continue

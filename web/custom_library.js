@@ -322,7 +322,7 @@
       await refreshCache();
       setDrawerMessage(`${added} spektrum özel kütüphanenize içe aktarıldı.`, false);
     } catch (err) {
-      setDrawerMessage(`JSON içe aktarılamadı: ${err.message || "Geçersiz dosya biçimi"}`, true);
+      setDrawerMessage(`Kütüphane dosyası içe aktarılamadı: ${err.message || "Geçersiz dosya biçimi"}`, true);
     }
   }
 
@@ -339,6 +339,12 @@
     openBtn?.addEventListener("click", () => openDrawer(null));
     closeBtn?.addEventListener("click", closeDrawer);
     backdrop?.addEventListener("click", closeDrawer);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        const drawer = document.getElementById("custom-lib-drawer");
+        if (drawer && !drawer.classList.contains("hidden")) closeDrawer();
+      }
+    });
     exportBtn?.addEventListener("click", exportJson);
     importBtn?.addEventListener("click", () => importInput?.click());
     importInput?.addEventListener("change", () => {

@@ -224,11 +224,11 @@ def analyze_uvvis_bytes(
     if trans_key not in {"direct", "indirect"}:
         raise ValueError("Geçersiz Tauc geçiş tipi; 'direct' veya 'indirect' olmalıdır.")
 
-    parsed = parse_generic_xy(file_bytes, filename, sheet_name=sheet_name)
+    parsed = parse_generic_xy(file_bytes, filename, sheet_name=sheet_name, prefer_domain="uvvis")
     x_min, x_max = float(parsed.x[0]), float(parsed.x[-1])
-    if x_min < 180.0 or x_max > 1200.0 or (x_max - x_min) < 20.0:
+    if x_min < 150.0 or x_max > 1200.0 or (x_max - x_min) < 20.0:
         raise SpectrumParseError(
-            f"Dalga boyu aralığı UV-Vis sınırı (180–1200 nm) dışında veya çok dar: "
+            f"Dalga boyu aralığı UV-Vis sınırı (150–1200 nm) dışında veya çok dar: "
             f"{x_min:.1f}–{x_max:.1f} nm."
         )
 
@@ -287,6 +287,7 @@ def analyze_uvvis_bytes(
             "range_nm": [round(x_min, 2), round(x_max, 2)],
             "y_unit_detected": y_unit_detected,
             "converted_to_absorbance": converted,
+            "selected_columns": parsed.metadata.get("SELECTED_COLUMNS"),
         },
         "spectrum": {
             "wavelengths_nm": np.round(wl, 2).tolist(),
@@ -337,7 +338,7 @@ def analyze_xrd_bytes(
         raise ValueError("Geçersiz pik hassasiyeti; 'low', 'medium' veya 'high' seçin.")
 
     lam_a = XRD_ANODE_WAVELENGTHS_A[anode_clean]
-    parsed = parse_generic_xy(file_bytes, filename, sheet_name=sheet_name)
+    parsed = parse_generic_xy(file_bytes, filename, sheet_name=sheet_name, prefer_domain="xrd")
     x_min, x_max = float(parsed.x[0]), float(parsed.x[-1])
     if x_min < 2.0 or x_max > 150.0 or (x_max - x_min) < 5.0:
         raise SpectrumParseError(
@@ -423,6 +424,7 @@ def analyze_xrd_bytes(
             "anode": anode_clean,
             "wavelength_angstrom": lam_a,
             "shape_factor_k": float(shape_factor_k),
+            "selected_columns": parsed.metadata.get("SELECTED_COLUMNS"),
         },
         "spectrum": {
             "two_theta_deg": np.round(tt, 4).tolist(),
@@ -457,7 +459,7 @@ def analyze_tga_bytes(
     if mode_key not in {"tga", "dsc"}:
         raise ValueError("Geçersiz termal analiz modu; 'tga' veya 'dsc' olmalıdır.")
 
-    parsed = parse_generic_xy(file_bytes, filename, sheet_name=sheet_name)
+    parsed = parse_generic_xy(file_bytes, filename, sheet_name=sheet_name, prefer_domain=mode_key)
     t_raw = parsed.x.copy()
     y_raw = parsed.y.copy()
 
@@ -553,6 +555,7 @@ def analyze_tga_bytes(
                 "temp_range_c": [round(t_min, 1), round(t_max, 1)],
                 "kelvin_converted": kelvin_converted,
                 "converted_to_pct": converted_pct,
+                "selected_columns": parsed.metadata.get("SELECTED_COLUMNS"),
             },
             "spectrum": {
                 "temperature_c": np.round(temp, 2).tolist(),
@@ -619,6 +622,7 @@ def analyze_tga_bytes(
             "temp_range_c": [round(t_min, 1), round(t_max, 1)],
             "kelvin_converted": kelvin_converted,
             "converted_to_pct": False,
+            "selected_columns": parsed.metadata.get("SELECTED_COLUMNS"),
         },
         "spectrum": {
             "temperature_c": np.round(temp, 2).tolist(),
@@ -650,7 +654,7 @@ def analyze_chromatography_bytes(
     if sens_key not in SENSITIVITY_MAP:
         raise ValueError("Geçersiz pik hassasiyeti; 'low', 'medium' veya 'high' seçin.")
 
-    parsed = parse_generic_xy(file_bytes, filename, sheet_name=sheet_name)
+    parsed = parse_generic_xy(file_bytes, filename, sheet_name=sheet_name, prefer_domain="chromatography")
     x_min, x_max = float(parsed.x[0]), float(parsed.x[-1])
     if x_min < -1.0 or (x_max - x_min) < 0.05:
         raise SpectrumParseError(
@@ -748,6 +752,7 @@ def analyze_chromatography_bytes(
             "sheet_name": parsed.sheet_name,
             "n_points": parsed.n_points,
             "rt_range": [round(x_min, 3), round(x_max, 3)],
+            "selected_columns": parsed.metadata.get("SELECTED_COLUMNS"),
         },
         "spectrum": {
             "retention_time": np.round(rt, 4).tolist(),
@@ -852,8 +857,8 @@ def analyze_uvvis_batch_bytes(
 
     if target_wavelength_nm is not None:
         chosen_nm = float(target_wavelength_nm)
-        if chosen_nm < 180.0 or chosen_nm > 1200.0:
-            raise ValueError("Hedef dalga boyu 180–1200 nm aralığında olmalıdır.")
+        if chosen_nm < 150.0 or chosen_nm > 1200.0:
+            raise ValueError("Hedef dalga boyu 150–1200 nm aralığında olmalıdır.")
     else:
         vis_peaks = [p for p in ref_ser["peaks"] if 380.0 <= p["wavelength_nm"] <= 780.0]
         if vis_peaks:

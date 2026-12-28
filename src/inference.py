@@ -49,6 +49,12 @@ UNSUPPORTED_BINARY_EXTS = {
 
 NATIVE_BINARY_EXTS = {".spa", ".0", ".1", ".2", ".opus"}
 
+
+def _is_bruker_opus_ext(ext: str) -> bool:
+    """Return True for Bruker OPUS extensions (.opus or numeric .0, .1, .0000, .0001...)."""
+    e = (ext or "").lower()
+    return e == ".opus" or bool(re.fullmatch(r"\.\d{1,4}", e))
+
 BINARY_ERROR_MESSAGE_TR = (
     "Bu ikili cihaz formatı doğrudan okunamıyor; lütfen cihaz yazılımından "
     ".txt, .csv, .xlsx veya .dx olarak dışa aktarın."
@@ -168,8 +174,21 @@ def _detect_and_convert_y_unit(
     if any(tok in declared_up for tok in ("TRANSMITTANCE", "%T", "TRANS")):
         # Safely clips baseline drift (>100% e.g. 101-105%T) and zero/negative values before log10
         return transmittance_to_absorbance(y_arr), "% Transmittance", True
-    if any(tok in declared_up for tok in ("ABSORBANCE", "ABS", "K-M", "KUBELKA")):
-        return y_arr, "Absorbance", False
+    if any(
+        tok in declared_up
+        for tok in (
+            "ABSORBANCE",
+            "ABS",
+            "K-M",
+            "KUBELKA",
+            "EPSILON",
+            "LOGARITHM",
+            "EXTINCTION",
+            "OPTICAL DENSITY",
+        )
+    ):
+        label = declared_y_unit.strip() if (declared_y_unit and declared_y_unit.strip()) else "Absorbance"
+        return y_arr, label, False
 
     y_min = float(np.min(y_arr))
     y_max = float(np.max(y_arr))
@@ -367,8 +386,165 @@ def _parse_excel_header_metadata(rows: list[list[Any]]) -> dict[str, str]:
     return metadata
 
 
-def _extract_xy_from_rows(rows: list[list[Any]]) -> tuple[np.ndarray, np.ndarray]:
-    """Extract (wavenumber, intensity) from either 2+ numeric columns OR 1 delimited text column."""
+def _select_xy_column_indices(
+    headers: list[str],
+    col_arrays: list[np.ndarray],
+    prefer_domain: str | None = None,
+) -> tuple[int, int]:
+    """Select the most appropriate (X, Y) column indices for multi-column exports."""
+    n_cols = len(col_arrays)
+    if n_cols <= 2:
+        return 0, min(1, n_cols - 1)
+
+    hdrs_low = [(h or "").strip().lower() for h in headers]
+    if len(hdrs_low) < n_cols:
+        hdrs_low.extend([""] * (n_cols - len(hdrs_low)))
+
+    index_cols: set[int] = set()
+    for idx in range(n_cols):
+        h = hdrs_low[idx]
+        if h and re.search(r"^(?:index|idx|no\.?|#|id|point|row|sira|sıra)$", h):
+            index_cols.add(idx)
+            continue
+        arr = col_arrays[idx]
+        if idx == 0 and len(arr) >= 20 and np.all(np.isfinite(arr)):
+            diffs = np.diff(arr)
+            if np.all(np.abs(arr - np.round(arr)) < 1e-6) and np.allclose(diffs, 1.0, atol=1e-6):
+                if arr[0] in (0.0, 1.0):
+                    index_cols.add(idx)
+
+    domain = (prefer_domain or "").strip().lower()
+    domain_specs: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+        "dsc": (
+            ("temp", "sıcaklık", "sicaklik", "°c", "celsius", "kelvin", "t("),
+            ("heatflow", "heat flow", "dsc", "mw", "w/g", "ısı", "isi", "flux"),
+        ),
+        "tga": (
+            ("temp", "sıcaklık", "sicaklik", "°c", "celsius", "kelvin", "t("),
+            ("mass", "weight", "tg", "kütle", "kutle", "mg", "%"),
+        ),
+        "chromatography": (
+            ("time", "rt", "retention", "min", "dk", "sec", "süre", "sure"),
+            ("measured", "signal", "intensity", "absorbance", "mau", "uv", "fid", "response", "detector"),
+        ),
+        "uvvis": (
+            ("wavelength", "nm", "lambda", "wl", "dalga"),
+            ("absorbance", "abs", "transmittance", "%t", "intensity", "epsilon"),
+        ),
+        "xrd": (
+            ("2theta", "2-theta", "2_theta", "theta", "angle", "deg"),
+            ("intensity", "counts", "cps", "signal", "şiddet", "siddet"),
+        ),
+        "ftir": (
+            ("wavenumber", "cm-1", "cm^-1", "freq", "dalga"),
+            ("absorbance", "transmittance", "%t", "intensity", "reflectance"),
+        ),
+    }
+
+    def _find_best_col(patterns: tuple[str, ...], exclude: set[int]) -> int | None:
+        best_idx: int | None = None
+        best_rank = len(patterns) + 1
+        for c_idx in range(n_cols):
+            if c_idx in exclude:
+                continue
+            h = hdrs_low[c_idx]
+            if not h:
+                continue
+            for p_rank, pat in enumerate(patterns):
+                if pat in h and p_rank < best_rank:
+                    best_rank = p_rank
+                    best_idx = c_idx
+                    break
+        return best_idx
+
+    if domain in domain_specs:
+        x_pats, y_pats = domain_specs[domain]
+        xi = _find_best_col(x_pats, index_cols)
+        if xi is not None:
+            y_exclude = set(index_cols) | {xi}
+            if domain in {"tga", "dsc"}:
+                for c_idx in range(n_cols):
+                    if c_idx not in y_exclude and re.search(r"\btime\b|\bsüre\b|\bsure\b", hdrs_low[c_idx]):
+                        y_exclude.add(c_idx)
+            yi = _find_best_col(y_pats, y_exclude)
+            if yi is None and domain in {"tga", "dsc"}:
+                yi = _find_best_col(y_pats, set(index_cols) | {xi})
+            if yi is not None:
+                return xi, yi
+            # Pick first remaining non-index, non-time column for Y
+            for c_idx in range(n_cols):
+                if c_idx not in y_exclude:
+                    return xi, c_idx
+            for c_idx in range(n_cols):
+                if c_idx not in index_cols and c_idx != xi:
+                    return xi, c_idx
+
+    # Even without explicit domain, try any unambiguous header pair (preferring non-index columns)
+    if any(hdrs_low):
+        for try_dom in ("tga", "dsc", "chromatography", "uvvis", "xrd", "ftir"):
+            x_pats, y_pats = domain_specs[try_dom]
+            xi = _find_best_col(x_pats, index_cols)
+            if xi is not None:
+                yi = _find_best_col(y_pats, set(index_cols) | {xi})
+                if yi is not None:
+                    return xi, yi
+
+    avail = [i for i in range(n_cols) if i not in index_cols]
+    if len(avail) >= 2:
+        return avail[0], avail[1]
+    return 0, 1
+
+
+def _split_header_aligned_to_data(header_line: str, sample_data_line: str, delim: str, expected_cols: int) -> list[str]:
+    """Split a table header line into ``expected_cols`` names, handling fixed-width exports."""
+    if delim in ("\t", ";", ","):
+        parts = [p.strip() for p in header_line.split(delim)]
+        if len(parts) == expected_cols:
+            return parts
+        parts_ne = [p for p in parts if p]
+        if len(parts_ne) == expected_cols:
+            return parts_ne
+
+    ws_parts = [p.strip() for p in re.split(r"\s{2,}", header_line.strip()) if p.strip()]
+    if len(ws_parts) == expected_cols:
+        return ws_parts
+
+    ws_single = [p.strip() for p in header_line.strip().split() if p.strip()]
+    if len(ws_single) == expected_cols:
+        return ws_single
+
+    # Fixed-width alignment: use the start character offset of each numeric token in sample_data_line
+    spans = [m.start() for m in re.finditer(r"\S+", sample_data_line)]
+    if len(spans) == expected_cols and len(header_line) >= spans[-1]:
+        names: list[str] = []
+        for idx, start in enumerate(spans):
+            # Look slightly left if header token starts before the number column (right-aligned numbers)
+            if idx == 0:
+                seg_start = 0
+            else:
+                seg_start = start
+            seg_end = spans[idx + 1] if idx + 1 < expected_cols else len(header_line)
+            names.append(header_line[seg_start:seg_end].strip())
+        if len(names) == expected_cols and all(names):
+            return names
+
+    # Smart fallback for headers like "Index Time(s)       Sample Temperature(°C) HeatFlow(mW)"
+    tokens = re.findall(
+        r"(?:Sample\s+Temperature|Heat\s*Flow|HeatFlow|Weight|Mass|Index|Time|Temp(?:erature)?)\s*(?:\([^)]*\))?|\S+",
+        header_line.strip(),
+        flags=re.IGNORECASE,
+    )
+    if len(tokens) == expected_cols:
+        return [t.strip() for t in tokens]
+
+    return ws_single[:expected_cols]
+
+
+def _extract_xy_from_rows(
+    rows: list[list[Any]],
+    prefer_domain: str | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Extract (X, Y) from either 2+ numeric columns OR 1 delimited text column."""
     if not rows:
         raise SpectrumParseError("Excel çalışma sayfası boş.")
 
@@ -389,7 +565,27 @@ def _extract_xy_from_rows(rows: list[list[Any]]) -> tuple[np.ndarray, np.ndarray
                 col_numeric_rows[c_idx].add(r_idx)
         parsed_grid.append(parsed_row)
 
-    # Strategy 1: Standard 2 separate numeric columns
+    # Strategy 1: Header-aware selection when >= 3 numeric columns exist and domain/headers hint
+    numeric_cols = [c for c in range(max_cols) if len(col_numeric_rows[c]) >= 20]
+    if len(numeric_cols) >= 3:
+        common_rows = sorted(set.intersection(*(col_numeric_rows[c] for c in numeric_cols)))
+        if len(common_rows) >= 20:
+            first_data_row = common_rows[0]
+            headers_for_cols: list[str] = [""] * len(numeric_cols)
+            for hr_idx in range(first_data_row - 1, max(-1, first_data_row - 5), -1):
+                hr = rows[hr_idx]
+                txt_cells = [str(hr[c]).strip() if c < len(hr) and hr[c] is not None else "" for c in numeric_cols]
+                if sum(1 for t in txt_cells if t and _try_parse_locale_float(t) is None) >= 2:
+                    headers_for_cols = txt_cells
+                    break
+            col_arrays = [
+                np.asarray([parsed_grid[r][c] for r in common_rows], dtype=np.float64)
+                for c in numeric_cols
+            ]
+            xi_loc, yi_loc = _select_xy_column_indices(headers_for_cols, col_arrays, prefer_domain=prefer_domain)
+            return col_arrays[xi_loc], col_arrays[yi_loc]
+
+    # Strategy 2: Standard 2 separate numeric columns
     best_pair: tuple[int, int] | None = None
     best_pair_count = 0
     for c1 in range(max_cols):
@@ -412,7 +608,7 @@ def _extract_xy_from_rows(rows: list[list[Any]]) -> tuple[np.ndarray, np.ndarray
                 ys.append(v2)
         return np.asarray(xs, dtype=np.float64), np.asarray(ys, dtype=np.float64)
 
-    # Strategy 2: Single-column text with two space/tab/semicolon/comma separated values per cell
+    # Strategy 3: Single-column text with two space/tab/semicolon/comma separated values per cell
     best_single_xy: tuple[list[float], list[float]] | None = None
     for c_idx in range(max_cols):
         c_xs: list[float] = []
@@ -435,7 +631,7 @@ def _extract_xy_from_rows(rows: list[list[Any]]) -> tuple[np.ndarray, np.ndarray
         )
 
     raise SpectrumParseError(
-        "Excel dosyasında dalga sayısı ve şiddet içeren geçerli sütun(lar) bulunamadı."
+        "Excel dosyasında geçerli (X, Y) veri sütun(lar)ı bulunamadı."
     )
 
 
@@ -585,7 +781,7 @@ def _parse_excel(
 
 
 def _parse_jcamp_bytes(file_bytes: bytes) -> tuple[np.ndarray, np.ndarray, dict[str, str]]:
-    """Parse JCAMP-DX (.dx / .jdx) supporting AFFN (X++(Y..Y)) and (XY..XY) blocks."""
+    """Parse JCAMP-DX (.dx / .jdx) supporting AFFN (X++(Y..Y)), ##XYPOINTS, and ##DATA TABLE."""
     text = file_bytes.decode("utf-8", errors="replace")
     header: dict[str, str] = {}
     xy_lines: list[str] = []
@@ -593,43 +789,60 @@ def _parse_jcamp_bytes(file_bytes: bytes) -> tuple[np.ndarray, np.ndarray, dict[
     xy_mode = ""
 
     for raw_line in text.splitlines():
-        s = raw_line.strip()
-        if not s:
+        # Strip JCAMP inline comments ($$ ...)
+        cleaned = raw_line.split("$$", 1)[0].strip()
+        if not cleaned:
             continue
-        if s.startswith("##"):
-            if s.startswith("##XYDATA="):
-                xy_mode = s.split("=", 1)[1].strip()
-                header["XYDATA"] = xy_mode
+        if cleaned.startswith("##"):
+            up = cleaned.upper()
+            if up.startswith("##XYDATA=") or up.startswith("##XYPOINTS=") or up.startswith("##DATA TABLE="):
+                key_name, rhs = cleaned[2:].split("=", 1)
+                rhs_s = rhs.strip()
+                xy_mode = rhs_s if rhs_s else ("(XY..XY)" if "XYPOINTS" in key_name.upper() else "(X++(Y..Y))")
+                header[key_name.strip().upper()] = xy_mode
                 in_xy = True
                 continue
-            if s.startswith("##END="):
+            if up.startswith("##END="):
                 in_xy = False
                 continue
-            if "=" in s and not in_xy:
-                k, v = s[2:].split("=", 1)
+            if in_xy:
+                in_xy = False
+            if "=" in cleaned:
+                k, v = cleaned[2:].split("=", 1)
                 header[k.strip().upper()] = v.strip()
         elif in_xy:
-            xy_lines.append(s)
+            xy_lines.append(cleaned)
 
     if not xy_lines:
-        raise SpectrumParseError("JCAMP-DX dosyasında ##XYDATA bloğu bulunamadı.")
+        raise SpectrumParseError("JCAMP-DX dosyasında ##XYDATA veya ##XYPOINTS bloğu bulunamadı.")
 
-    x_factor = float(header.get("XFACTOR", "1.0").replace(",", "."))
-    y_factor = float(header.get("YFACTOR", "1.0").replace(",", "."))
-    delta_x = float(header.get("DELTAX", "1.0").replace(",", "."))
+    x_factor = _try_parse_locale_float(header.get("XFACTOR", "1.0")) or 1.0
+    y_factor = _try_parse_locale_float(header.get("YFACTOR", "1.0")) or 1.0
+    delta_x_hdr = _try_parse_locale_float(header.get("DELTAX"))
+    if delta_x_hdr is not None:
+        delta_x = delta_x_hdr
+    else:
+        first_x = _try_parse_locale_float(header.get("FIRSTX"))
+        last_x = _try_parse_locale_float(header.get("LASTX"))
+        n_pts = _try_parse_locale_float(header.get("NPOINTS"))
+        if first_x is not None and last_x is not None and n_pts is not None and n_pts > 1:
+            delta_x = (last_x - first_x) / (n_pts - 1.0)
+        else:
+            delta_x = 1.0
 
     xs: list[float] = []
     ys: list[float] = []
 
     if "XY..XY" in xy_mode.upper():
         for line in xy_lines:
-            parts = re.split(r"[,\t;\s]+", line)
-            if len(parts) >= 2:
-                xv = _try_parse_locale_float(parts[0])
-                yv = _try_parse_locale_float(parts[1])
-                if xv is not None and yv is not None:
-                    xs.append(xv * x_factor)
-                    ys.append(yv * y_factor)
+            # Handle semicolon-separated pairs as well as comma/tab/whitespace pairs per line
+            chunks = line.split(";") if ";" in line else [line]
+            for chunk in chunks:
+                parts = [p for p in re.split(r"[,\t\s]+", chunk.strip()) if p]
+                vals = [v for p in parts if (v := _try_parse_locale_float(p)) is not None]
+                for i in range(0, len(vals) - 1, 2):
+                    xs.append(vals[i] * x_factor)
+                    ys.append(vals[i + 1] * y_factor)
     else:
         for line in xy_lines:
             if re.search(r"[A-Za-z%@]", line) and not re.search(r"\d[eE][+-]?\d", line):
@@ -705,87 +918,164 @@ def _decode_text_bytes(raw_bytes: bytes) -> str:
     return raw_bytes.decode("latin1", errors="replace")
 
 
-def _parse_plain_text(file_bytes: bytes) -> tuple[np.ndarray, np.ndarray, dict[str, str]]:
-    """Parse JASCO .txt, PerkinElmer .asc, RRUFF .txt, Bruker .dpt, CSV, TSV."""
+def _parse_numeric_row_tokens(line: str) -> tuple[str, list[float]] | None:
+    """Detect row delimiter and parse all numeric columns on a data line.
+
+    Carefully preserves whitespace/tab-delimited comma-decimal scientific values
+    such as ``1     0E+0     1,708868E+1     3,363205E-1``.
+    """
+    s = line.strip()
+    if not s or s.startswith("#") or s.startswith("["):
+        return None
+
+    for sep in ("\t", ";"):
+        if sep in s:
+            parts = [p.strip() for p in s.split(sep) if p.strip()]
+            if len(parts) >= 2:
+                vals = [_try_parse_locale_float(p) for p in parts]
+                if all(v is not None for v in vals):
+                    return sep, [float(v) for v in vals if v is not None]
+            return None
+
+    ws_parts = re.split(r"\s+", s)
+    if len(ws_parts) >= 2:
+        vals_ws = [_try_parse_locale_float(p.rstrip(",")) for p in ws_parts]
+        if all(v is not None for v in vals_ws):
+            return "ws", [float(v) for v in vals_ws if v is not None]
+
+    if "," in s:
+        c_parts = [p.strip() for p in s.split(",") if p.strip()]
+        if len(c_parts) >= 2:
+            vals_c = [_try_parse_locale_float(p) for p in c_parts]
+            if all(v is not None for v in vals_c):
+                return ",", [float(v) for v in vals_c if v is not None]
+
+    return None
+
+
+def _parse_plain_text(
+    file_bytes: bytes,
+    prefer_domain: str | None = None,
+) -> tuple[np.ndarray, np.ndarray, dict[str, str]]:
+    """Parse JASCO .txt, PerkinElmer .asc, RRUFF .txt, Bruker .dpt, CSV, TSV, and multi-column exports."""
     text = _decode_text_bytes(file_bytes)
     lines = text.splitlines()
 
     metadata: dict[str, str] = {}
-    xs: list[float] = []
-    ys: list[float] = []
-
     has_xydata_tag = any(l.strip() == "XYDATA" for l in lines[:40])
     has_pe_data_tag = any(l.strip() == "#DATA" for l in lines[:60])
 
-    in_block = not (has_xydata_tag or has_pe_data_tag)
-    in_pe_gr = False
+    if has_xydata_tag or has_pe_data_tag:
+        xs: list[float] = []
+        ys: list[float] = []
+        in_block = False
+        in_pe_gr = False
+        for line in lines:
+            s = line.strip()
+            if not s:
+                if has_xydata_tag and in_block and xs:
+                    in_block = False
+                continue
+            if has_xydata_tag:
+                if s == "XYDATA":
+                    in_block = True
+                    continue
+                if s.startswith("#####") or s.startswith("["):
+                    in_block = False
+                    continue
+                if not in_block:
+                    if "\t" in line:
+                        k, v = line.split("\t", 1)
+                        metadata[k.strip()] = v.strip()
+                    continue
+            else:
+                if s == "#GR":
+                    in_pe_gr = True
+                    continue
+                if s == "#DATA":
+                    in_pe_gr = False
+                    in_block = True
+                    continue
+                if in_pe_gr:
+                    if s.upper() in {"%T", "A", "ABS"}:
+                        metadata["YUNITS"] = "% Transmittance" if "%T" in s.upper() else "Absorbance"
+                    elif "CM" in s.upper():
+                        metadata["XUNITS"] = s
+                    continue
+                if not in_block:
+                    continue
+            pair = _parse_two_floats_from_line(line)
+            if pair is not None:
+                xs.append(pair[0])
+                ys.append(pair[1])
+        if not xs:
+            raise SpectrumParseError("Metin dosyasından geçerli (X, Y) sayısal veri çifti okunamadı.")
+        return np.asarray(xs, dtype=np.float64), np.asarray(ys, dtype=np.float64), metadata
+
+    # General multi-column or 2-column delimited text parser
+    last_non_numeric_line = ""
+    by_shape: dict[tuple[str, int], list[list[float]]] = {}
+    first_raw_by_shape: dict[tuple[str, int], tuple[str, str]] = {}
 
     for line in lines:
         s = line.strip()
         if not s:
-            if has_xydata_tag and in_block and xs:
-                in_block = False
+            continue
+        if s.startswith("##") and "=" in s:
+            k, v = s[2:].split("=", 1)
+            metadata[k.strip()] = v.strip()
             continue
 
-        if has_xydata_tag:
-            if s == "XYDATA":
-                in_block = True
-                continue
-            if s.startswith("#####") or s.startswith("["):
-                in_block = False
-                continue
-            if not in_block:
-                if "\t" in line:
-                    k, v = line.split("\t", 1)
-                    metadata[k.strip()] = v.strip()
-                continue
+        parsed_row = _parse_numeric_row_tokens(line)
+        if parsed_row is not None:
+            delim, vals = parsed_row
+            key = (delim, len(vals))
+            if key not in by_shape:
+                by_shape[key] = []
+                first_raw_by_shape[key] = (last_non_numeric_line, line)
+            by_shape[key].append(vals)
+        elif not s.startswith("#") and not s.startswith("["):
+            if any(ch.isalpha() for ch in s):
+                last_non_numeric_line = line
 
-        elif has_pe_data_tag:
-            if s == "#GR":
-                in_pe_gr = True
-                continue
-            if s == "#DATA":
-                in_pe_gr = False
-                in_block = True
-                continue
-            if in_pe_gr:
-                if s.upper() in {"%T", "A", "ABS"}:
-                    metadata["YUNITS"] = "% Transmittance" if "%T" in s.upper() else "Absorbance"
-                elif "CM" in s.upper():
-                    metadata["XUNITS"] = s
-                continue
-            if not in_block:
-                continue
+    if not by_shape:
+        raise SpectrumParseError("Metin dosyasından geçerli (X, Y) sayısal veri çifti okunamadı.")
 
-        else:
-            if s.startswith("##") and "=" in s:
-                k, v = s[2:].split("=", 1)
-                metadata[k.strip()] = v.strip()
-                continue
+    # Choose dominant (delimiter, column_count) table with the most rows
+    best_key = max(by_shape.keys(), key=lambda k: (len(by_shape[k]), k[1]))
+    delim, n_cols = best_key
+    data_rows = by_shape[best_key]
+    mat = np.asarray(data_rows, dtype=np.float64)
 
-        pair = _parse_two_floats_from_line(line)
-        if pair is not None:
-            xs.append(pair[0])
-            ys.append(pair[1])
+    if n_cols == 2:
+        return mat[:, 0], mat[:, 1], metadata
 
-    if not xs:
-        raise SpectrumParseError(
-            "Metin dosyasından geçerli (dalga sayısı, şiddet) spektrum çifti okunamadı."
-        )
-
-    return np.asarray(xs, dtype=np.float64), np.asarray(ys, dtype=np.float64), metadata
+    hdr_line, sample_data_line = first_raw_by_shape[best_key]
+    headers = (
+        _split_header_aligned_to_data(hdr_line, sample_data_line, delim, n_cols)
+        if hdr_line
+        else [""] * n_cols
+    )
+    col_arrays = [mat[:, c] for c in range(n_cols)]
+    xi, yi = _select_xy_column_indices(headers, col_arrays, prefer_domain=prefer_domain)
+    if hdr_line and xi < len(headers) and yi < len(headers) and headers[xi] and headers[yi]:
+        metadata["SELECTED_COLUMNS"] = f"{headers[xi]} vs {headers[yi]}"
+        _apply_header_unit_hints(headers[xi] + " " + headers[yi], metadata)
+    return col_arrays[xi], col_arrays[yi], metadata
 
 
 def parse_generic_xy(
     file_bytes: bytes,
     filename: str,
     sheet_name: str | None = None,
+    prefer_domain: str | None = None,
 ) -> ParsedGenericXY:
     """General-purpose XY curve parser for UV-Vis, XRD, TGA/DSC, and HPLC/GC uploads.
 
-    Reuses Excel, text/CSV/TSV/ASC/DPT, and JCAMP-DX readers without applying FTIR
-    mid-IR axis restrictions, enforcing NaN/Inf cleanup, ascending X order, Turkish
-    decimal support, and the 100,000-point cap.
+    Reuses Excel, text/CSV/TSV/ASC/DPT, binary (.spa / Bruker OPUS), and JCAMP-DX readers
+    without applying FTIR mid-IR axis restrictions, enforcing header-aware multi-column
+    selection, NaN/Inf cleanup, ascending X order, Turkish decimal support, and the
+    100,000-point cap.
     """
     if not file_bytes:
         raise SpectrumParseError("Yüklenen dosya boş.")
@@ -818,7 +1108,7 @@ def parse_generic_xy(
                 continue
             try:
                 meta_s = _parse_excel_header_metadata(rows)
-                xs_s, ys_s = _extract_xy_from_rows(rows)
+                xs_s, ys_s = _extract_xy_from_rows(rows, prefer_domain=prefer_domain)
                 mask = np.isfinite(xs_s) & np.isfinite(ys_s)
                 xs_s, ys_s = xs_s[mask], ys_s[mask]
                 if len(xs_s) < 20:
@@ -838,7 +1128,7 @@ def parse_generic_xy(
         except BinarySpectrumError as exc:
             raise UnsupportedSpectrumFormatError(str(exc)) from exc
         fmt = "thermo-spa (.spa)"
-    elif ext in {".0", ".1", ".2", ".opus"}:
+    elif _is_bruker_opus_ext(ext):
         try:
             x_raw, y_raw, metadata = parse_bruker_opus(file_bytes, filename)
         except BinarySpectrumError as exc:
@@ -847,15 +1137,15 @@ def parse_generic_xy(
     elif ext in {".dx", ".jdx"}:
         x_raw, y_raw, metadata = _parse_jcamp_bytes(file_bytes)
         fmt = f"jcamp-dx ({ext})"
-    elif ext in {".txt", ".csv", ".tsv", ".asc", ".dpt", ""}:
-        x_raw, y_raw, metadata = _parse_plain_text(file_bytes)
+    elif ext in {".txt", ".csv", ".tsv", ".asc", ".dpt", ".xy", ".xye", ".dat", ""}:
+        x_raw, y_raw, metadata = _parse_plain_text(file_bytes, prefer_domain=prefer_domain)
         for line in _decode_text_bytes(file_bytes[:8192]).splitlines()[:30]:
             _apply_header_unit_hints(line, metadata)
         fmt = f"text ({ext or '.txt'})"
     else:
         if b"\x00" in file_bytes[:1024]:
             raise UnsupportedSpectrumFormatError(BINARY_ERROR_MESSAGE_TR)
-        x_raw, y_raw, metadata = _parse_plain_text(file_bytes)
+        x_raw, y_raw, metadata = _parse_plain_text(file_bytes, prefer_domain=prefer_domain)
         for line in _decode_text_bytes(file_bytes[:8192]).splitlines()[:30]:
             _apply_header_unit_hints(line, metadata)
         fmt = f"text ({ext})"
@@ -892,7 +1182,7 @@ def parse_uploaded_spectrum(
     filename: str,
     sheet_name: str | None = None,
 ) -> ParsedUploadSpectrum:
-    """Universal FTIR spectrum parser supporting Excel, text/CSV/ASC/DPT, and JCAMP-DX."""
+    """Universal FTIR spectrum parser supporting Excel, text/CSV/ASC/DPT, .spa, OPUS, and JCAMP-DX."""
     if not file_bytes:
         raise SpectrumParseError("Yüklenen dosya boş.")
 
@@ -912,7 +1202,7 @@ def parse_uploaded_spectrum(
             raise UnsupportedSpectrumFormatError(str(exc)) from exc
         fmt = "thermo-spa (.spa)"
         chosen_sheet, repair_note = None, None
-    elif ext in {".0", ".1", ".2", ".opus"}:
+    elif _is_bruker_opus_ext(ext):
         try:
             wn_raw, y_raw, metadata = parse_bruker_opus(file_bytes, filename)
         except BinarySpectrumError as exc:
@@ -924,14 +1214,14 @@ def parse_uploaded_spectrum(
         fmt = f"jcamp-dx ({ext})"
         chosen_sheet, repair_note = None, None
     elif ext in {".txt", ".csv", ".tsv", ".asc", ".dpt", ""}:
-        wn_raw, y_raw, metadata = _parse_plain_text(file_bytes)
+        wn_raw, y_raw, metadata = _parse_plain_text(file_bytes, prefer_domain="ftir")
         fmt = f"text ({ext or '.txt'})"
         wn_raw, y_raw, repair_note = _repair_turkish_excel_scale(wn_raw, y_raw, metadata)
         chosen_sheet = None
     else:
         if b"\x00" in file_bytes[:1024]:
             raise UnsupportedSpectrumFormatError(BINARY_ERROR_MESSAGE_TR)
-        wn_raw, y_raw, metadata = _parse_plain_text(file_bytes)
+        wn_raw, y_raw, metadata = _parse_plain_text(file_bytes, prefer_domain="ftir")
         fmt = f"text ({ext})"
         wn_raw, y_raw, repair_note = _repair_turkish_excel_scale(wn_raw, y_raw, metadata)
         chosen_sheet = None
@@ -944,6 +1234,15 @@ def parse_uploaded_spectrum(
         order = np.argsort(wn_raw)
         wn_raw = wn_raw[order]
         y_raw = y_raw[order]
+
+    # Trim low-frequency FFT DC tail (e.g. Bruker single-channel 0..100 cm^-1) cleanly
+    if len(wn_raw) >= 20 and float(wn_raw[0]) < 100.0 and float(wn_raw[-1]) >= 1200.0:
+        trim_mask = (wn_raw >= 100.0) & (wn_raw <= 15_000.0)
+        if int(np.sum(trim_mask)) >= 20:
+            wn_raw = wn_raw[trim_mask]
+            y_raw = y_raw[trim_mask]
+            trim_note = "100 cm⁻¹ altındaki düşük frekanslı cihaz tarama ucu otomatik kırpıldı."
+            repair_note = f"{repair_note} {trim_note}".strip() if repair_note else trim_note
 
     _validate_mid_ir_axis(wn_raw, metadata)
     declared_y = metadata.get("YUNITS", metadata.get("Vertical axis", ""))
@@ -1373,24 +1672,50 @@ class FTIRAnalyzer:
         deriv1_snv_1d: np.ndarray | None = None,
         top_k: int = 3,
         search_mode: str = "hybrid",
+        overlap_mask: np.ndarray | None = None,
     ) -> list[dict[str, Any]]:
-        """Find top-k distinct mineral/material matches via als_snv, deriv1, or 60/40 hybrid search."""
+        """Find top-k distinct mineral/material matches via als_snv, deriv1, or 60/40 hybrid search.
+
+        When ``overlap_mask`` is supplied (for narrower spectra such as MCT 650–4000 cm⁻¹),
+        both query and reference vectors are sliced to the true overlapping wavenumber band,
+        re-centered, and L2-normalized so padded edges never bias cosine similarity.
+        """
         mode_key = (search_mode or "hybrid").strip().lower()
         if mode_key not in {"als_snv", "deriv1", "hybrid"}:
             raise ValueError(
                 f"Geçersiz arama modu: '{search_mode}'. Desteklenenler: 'als_snv', 'deriv1', 'hybrid'."
             )
 
-        q_norm = float(np.linalg.norm(snv_1d, ord=2))
-        q_unit = (snv_1d / max(q_norm, 1e-12)).astype(np.float32)
-        sim_als = self.X_ref_unit.astype(np.float32) @ q_unit
+        if overlap_mask is not None:
+            q_sub = snv_1d[overlap_mask].astype(np.float32)
+            q_sub = q_sub - float(np.mean(q_sub))
+            q_unit = q_sub / max(float(np.linalg.norm(q_sub, ord=2)), 1e-12)
+            X_sub = self.X_ref_unit[:, overlap_mask].astype(np.float32)
+            X_sub = X_sub - np.mean(X_sub, axis=1, keepdims=True)
+            X_norms = np.maximum(np.linalg.norm(X_sub, axis=1, keepdims=True), 1e-12)
+            sim_als = (X_sub / X_norms) @ q_unit
 
-        if self.X_ref_deriv1_unit is not None and deriv1_snv_1d is not None:
-            d1_norm = float(np.linalg.norm(deriv1_snv_1d, ord=2))
-            q_d1_unit = (deriv1_snv_1d / max(d1_norm, 1e-12)).astype(np.float32)
-            sim_d1 = self.X_ref_deriv1_unit.astype(np.float32) @ q_d1_unit
+            if self.X_ref_deriv1_unit is not None and deriv1_snv_1d is not None:
+                d_sub = deriv1_snv_1d[overlap_mask].astype(np.float32)
+                d_sub = d_sub - float(np.mean(d_sub))
+                q_d1_unit = d_sub / max(float(np.linalg.norm(d_sub, ord=2)), 1e-12)
+                Xd_sub = self.X_ref_deriv1_unit[:, overlap_mask].astype(np.float32)
+                Xd_sub = Xd_sub - np.mean(Xd_sub, axis=1, keepdims=True)
+                Xd_norms = np.maximum(np.linalg.norm(Xd_sub, axis=1, keepdims=True), 1e-12)
+                sim_d1 = (Xd_sub / Xd_norms) @ q_d1_unit
+            else:
+                sim_d1 = sim_als
         else:
-            sim_d1 = sim_als
+            q_norm = float(np.linalg.norm(snv_1d, ord=2))
+            q_unit = (snv_1d / max(q_norm, 1e-12)).astype(np.float32)
+            sim_als = self.X_ref_unit.astype(np.float32) @ q_unit
+
+            if self.X_ref_deriv1_unit is not None and deriv1_snv_1d is not None:
+                d1_norm = float(np.linalg.norm(deriv1_snv_1d, ord=2))
+                q_d1_unit = (deriv1_snv_1d / max(d1_norm, 1e-12)).astype(np.float32)
+                sim_d1 = self.X_ref_deriv1_unit.astype(np.float32) @ q_d1_unit
+            else:
+                sim_d1 = sim_als
 
         if mode_key == "als_snv":
             sims = sim_als
@@ -1595,8 +1920,16 @@ class FTIRAnalyzer:
         }
         inorg_pred = inorg_classes[int(np.argmax(inorg_probs_arr))]
 
+        overlap_mask = (self.wn_axis >= x_min - 2.0) & (self.wn_axis <= x_max + 2.0)
+        n_overlap = int(np.sum(overlap_mask))
+        active_mask = overlap_mask if (100 <= n_overlap < len(self.wn_axis) - 20) else None
+
         top_matches = self._find_top_dedup_matches(
-            snv_1d, deriv1_snv_1d=deriv1_snv_1d, top_k=3, search_mode=mode_key
+            snv_1d,
+            deriv1_snv_1d=deriv1_snv_1d,
+            top_k=3,
+            search_mode=mode_key,
+            overlap_mask=active_mask,
         )
 
         # Class conflict check between Model 2 and Top-1 library match

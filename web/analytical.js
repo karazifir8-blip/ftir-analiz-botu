@@ -26,7 +26,7 @@
       xUnit: "°",
       defaultX: "2θ (Derece)",
       defaultY: "Şiddet (a.u.)",
-      acceptAttr: ".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx",
+      acceptAttr: ".txt,.csv,.tsv,.asc,.dpt,.xy,.xye,.dat,.xlsx,.xls,.dx,.jdx",
       csvSuffix: "xrd_pikler",
       csvHeaders: ["2Theta (deg)", "Duzeltilmis Siddet", "Bagil Siddet (%)", "Bragg d (A)", "FWHM (deg)", "Kristalit D (nm)"],
       csvRow: (p) => [p.two_theta_deg, p.intensity_corrected, p.relative_intensity_pct, p.d_spacing_a, p.fwhm_deg, p.crystallite_nm],
@@ -63,7 +63,7 @@
 
   const SUBTAB_COPY = {
     uvvis: {
-      singleTitle: "1. Tekli UV-Vis Spektrumu Yükle (180–1200 nm)",
+      singleTitle: "1. Tekli UV-Vis Spektrumu Yükle (150–1200 nm)",
       singleSub: "λmax soğurma pikleri ve otomatik Tauc Plot optik bant aralığı (Eg) hesaplaması.",
       singleDropTitle: "UV-Vis dosyanızı buraya sürükleyin veya seçin (1 Dosya)",
       singleDropHint: "%T veya Absorbans otomatik algılanır; çoklu dosya bırakırsanız Kinetik / Kalibrasyon sekmesine aktarılır.",
@@ -328,7 +328,7 @@
     }
 
     el(`${pfx}-add-btn`)?.classList.toggle("hidden", sub !== "batch");
-    el(`${pfx}-clear-btn`)?.classList.toggle("hidden", sub !== "batch" && !st.files.length);
+    el(`${pfx}-clear-btn`)?.classList.toggle("hidden", !st.files.length);
 
     if (!options.keepRedirectNotice) {
       el(`${pfx}-redirect-notice`)?.classList.add("hidden");
@@ -386,7 +386,7 @@
     const clearBtn = el(`${pfx}-clear-btn`);
 
     if (addBtn) addBtn.classList.toggle("hidden", st.subtab !== "batch");
-    if (clearBtn) clearBtn.classList.toggle("hidden", st.subtab !== "batch" && !sorted.length);
+    if (clearBtn) clearBtn.classList.toggle("hidden", !sorted.length);
 
     if (!sorted.length) {
       emptyEl?.classList.remove("hidden");
@@ -471,6 +471,14 @@
     }
 
     el(`${pfx}-error-banner`)?.classList.add("hidden");
+    const valErr = app?.validateUploadSelection?.(state[modKey].files, st.subtab === "batch" ? maxFiles : 1);
+    if (valErr) {
+      const errEl = el(`${pfx}-error-banner`);
+      if (errEl) {
+        errEl.textContent = valErr;
+        errEl.classList.remove("hidden");
+      }
+    }
     updateModuleFileUiState(modKey);
     inspectBatchExcelSheets(modKey, state[modKey].files);
   }
@@ -1087,6 +1095,27 @@
     el("kin-kpi-t12").textContent = degFit && degFit.slope > 1e-8 ? `${(Math.log(2) / degFit.slope).toFixed(2)} dk` : "-";
     el("kin-kpi-rem").textContent = computed.some((p) => p.included_in_fit) ? `%${maxRem.toFixed(1)}` : "-";
     el("cal-kpi-summary").textContent = calFit ? `m=${calFit.slope.toFixed(5)} • R²=${calFit.r2.toFixed(4)}` : "-";
+
+    // Scattering / baseline guidance when pseudo-first-order R² is low on raw absorbance
+    let hintEl = el("uvvis-kin-scatter-hint");
+    const kpiRow = el("uvvis-kin-kpis");
+    if (!hintEl && kpiRow && kpiRow.parentNode) {
+      hintEl = document.createElement("div");
+      hintEl.id = "uvvis-kin-scatter-hint";
+      hintEl.className = "alert alert-info hidden";
+      hintEl.style.marginTop = "8px";
+      kpiRow.parentNode.insertBefore(hintEl, kpiRow.nextSibling);
+    }
+    const blMode = el("uvvis-kin-baseline")?.value || "none";
+    if (hintEl) {
+      if (degFit && degFit.r2 < 0.8 && blMode === "none") {
+        hintEl.textContent =
+          "İpucu: 1. derece uyum düşük (R² < 0.80). Numunede ışık saçılması veya bulanıklık varsa Taban Düzeltme (800 nm Referans veya ALS) seçip 'Tablo & Fiti Güncelle' butonuna basın.";
+        hintEl.classList.remove("hidden");
+      } else {
+        hintEl.classList.add("hidden");
+      }
+    }
 
     renderUvvisKinTable(computed);
     renderUvvisKineticsPlot();
@@ -1937,6 +1966,11 @@
 
   global.LabAnalytical = {
     getResult: (modKey) => state[modKey]?.batchResult || state[modKey]?.result || null,
+    syncSubtabUI: (modKey) => {
+      if (state[modKey]) {
+        switchModuleSubtab(modKey, state[modKey].subtab || "single", { preserveFiles: true, keepRedirectNotice: true });
+      }
+    },
     redrawAll: () => ["uvvis", "xrd", "tga", "chromatography"].forEach((k) => {
       redrawModulePlot(k);
       if (k === "uvvis" && state.uvvis.kinComputed) renderUvvisKineticsPlot();

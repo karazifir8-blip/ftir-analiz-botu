@@ -10,14 +10,14 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="styles.css?v=5.6" />
+  <link rel="stylesheet" href="styles.css?v=5.7" />
   <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
-  <script src="plot_engine.js?v=5.6" defer></script>
-  <script src="plot_studio.js?v=5.6" defer></script>
-  <script src="custom_library.js?v=5.6" defer></script>
-  <script src="ftir_workbench.js?v=5.6" defer></script>
-  <script src="app.js?v=5.6" defer></script>
-  <script src="analytical.js?v=5.6" defer></script>
+  <script src="plot_engine.js?v=5.7" defer></script>
+  <script src="plot_studio.js?v=5.7" defer></script>
+  <script src="custom_library.js?v=5.7" defer></script>
+  <script src="ftir_workbench.js?v=5.7" defer></script>
+  <script src="app.js?v=5.7" defer></script>
+  <script src="analytical.js?v=5.7" defer></script>
 </head>
 <body>
   <header class="hero">
@@ -30,7 +30,7 @@
         </p>
       </div>
       <div class="hero-actions no-print">
-        <button id="open-custom-lib-btn" class="custom-lib-header-btn" type="button" title="Tarayıcı içi özel kütüphanem">
+        <button id="open-custom-lib-btn" class="custom-lib-header-btn" type="button" title="Tarayıcı içi özel FTIR referans kütüphanem">
           <span>Özel Kütüphanem</span>
           <span id="custom-lib-count-badge" class="lib-count-pill mono">0</span>
         </button>
@@ -105,7 +105,7 @@
           </div>
 
           <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="FTIR spektrum dosyası yükle">
-            <input id="file-input" type="file" multiple accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx,.spa,.0,.1,.2,.opus" hidden />
+            <input id="file-input" type="file" multiple accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx,.spa,.0,.1,.2,.opus,.0000,.0001,.0002,.0003,.0004,.0005" hidden />
             <div id="drop-empty-state" class="drop-empty-state">
               <div class="drop-svg-wrap" aria-hidden="true">
                 <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -141,7 +141,7 @@
           <div class="controls-grid analytical-controls-grid">
             <div class="field-group">
               <label for="sample-note">Numune Açıklaması / Hedef Yapı Notu (Opsiyonel)</label>
-              <input id="sample-note" type="text" placeholder="Örn: Sentezlenen metal oksit, polimer film veya organik bileşik..." maxlength="300" />
+              <input id="sample-note" type="text" placeholder="Örn: Metal oksit, polimer veya organik bileşik" maxlength="300" />
             </div>
             <div class="field-group">
               <label for="audience-mode">Yorum Seviyesi</label>
@@ -529,11 +529,11 @@
               <h2>1. Çoklu FTIR Yükle (2–50 Numune)</h2>
               <p class="meta-line">Örn: Başlangıç bileşenleri, zaman serisi veya API + yardımcı madde karışımı</p>
             </div>
-            <span class="badge-muted">2–50 dosya üst üste, yığılmış (offset) veya fark (A − kB)</span>
+            <span class="badge-muted">Desteklenen: .spa, .0/.0000/.opus, .txt, .csv, .xlsx/.xls, .dx/.jdx</span>
           </div>
 
           <div id="compare-drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="2 ile 50 arası spektrum dosyası seç">
-            <input id="compare-file-input" type="file" multiple accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx,.spa,.0,.1,.2,.opus" hidden />
+            <input id="compare-file-input" type="file" multiple accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx,.spa,.0,.1,.2,.opus,.0000,.0001,.0002,.0003,.0004,.0005" hidden />
             <div class="drop-svg-wrap" aria-hidden="true">
               <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M6 28c6-14 12-14 18 0s12 14 18 0" />
@@ -555,7 +555,7 @@
           <div class="controls-grid v2-controls-grid">
             <div class="field-group">
               <label for="compare-sample-note">Karşılaştırma / Formülasyon Notu (Opsiyonel)</label>
-              <input id="compare-sample-note" type="text" placeholder="Örn: Başlangıç bileşenleri ile son ürün / API + yardımcı madde karışımı" maxlength="300" />
+              <input id="compare-sample-note" type="text" placeholder="Örn: Bileşenler, son ürün veya API + yardımcı madde" maxlength="300" />
             </div>
             <div class="field-group">
               <label for="compare-audience-mode">Yorum Seviyesi</label>
@@ -576,7 +576,7 @@
           <div class="button-row">
             <button id="compare-btn" class="btn btn-primary" type="button" disabled>Spektrumları Karşılaştır</button>
             <button id="compare-add-btn" class="btn btn-outline" type="button">+ Dosya Ekle</button>
-            <button id="compare-clear-btn" class="btn btn-outline btn-clear-trash" type="button">
+            <button id="compare-clear-btn" class="btn btn-outline btn-clear-trash hidden" type="button">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg>
               <span>Tümünü Temizle</span>
             </button>
@@ -677,11 +677,11 @@
               <h2>1. Toplu FTIR Yükle (4–50 Numune PCA)</h2>
               <p class="meta-line">Kümeleme, aykırı ölçüm tespiti, PC1/PC2 yükleme spektrumları ve grup sinyal kalitesi.</p>
             </div>
-            <span class="badge-muted">4–50 dosya • Maks. 30 MB toplam</span>
+            <span class="badge-muted">Desteklenen: .spa, .0/.0000/.opus, .txt, .csv, .xlsx/.xls, .dx/.jdx • 4–50 dosya</span>
           </div>
 
           <div id="batch-drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="4 ile 50 arası FTIR spektrum dosyası seç">
-            <input id="batch-file-input" type="file" multiple accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx,.spa,.0,.1,.2,.opus" hidden />
+            <input id="batch-file-input" type="file" multiple accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx,.spa,.0,.1,.2,.opus,.0000,.0001,.0002,.0003,.0004,.0005" hidden />
             <div class="drop-svg-wrap" aria-hidden="true">
               <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="15" cy="18" r="4" /><circle cx="31" cy="16" r="4" /><circle cx="25" cy="31" r="4" />
@@ -718,7 +718,7 @@
           <div class="button-row">
             <button id="batch-run-btn" class="btn btn-primary" type="button" disabled>Toplu PCA Analizini Çalıştır</button>
             <button id="batch-add-btn" class="btn btn-outline" type="button">+ Dosya Ekle</button>
-            <button id="batch-clear-btn" class="btn btn-outline btn-clear-trash" type="button">
+            <button id="batch-clear-btn" class="btn btn-outline btn-clear-trash hidden" type="button">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg>
               <span>Tümünü Temizle</span>
             </button>
@@ -818,7 +818,7 @@
       <section class="card upload-card">
         <div class="card-header">
           <div>
-            <h2 id="uvvis-upload-title">1. Tekli UV-Vis Spektrumu Yükle (180–1200 nm)</h2>
+            <h2 id="uvvis-upload-title">1. Tekli UV-Vis Spektrumu Yükle (150–1200 nm)</h2>
             <p id="uvvis-upload-sub" class="meta-line">λmax soğurma pikleri ve otomatik Tauc Plot optik bant aralığı (Eg) hesaplaması.</p>
           </div>
           <span class="badge-muted">Desteklenen: .txt, .csv, .tsv, .asc, .xlsx, .xls, .dx</span>
@@ -891,7 +891,7 @@
           </div>
           <div class="field-group">
             <label for="uvvis-upload-target-lambda">Hedef λmax (nm — Boşsa Otomatik)</label>
-            <input id="uvvis-upload-target-lambda" type="number" step="0.1" min="180" max="1200" placeholder="Otomatik" />
+            <input id="uvvis-upload-target-lambda" type="number" step="0.1" min="150" max="1200" placeholder="Otomatik" />
           </div>
           <div class="field-group">
             <label for="uvvis-upload-baseline">Taban Düzeltme (Kinetik)</label>
@@ -978,7 +978,7 @@
           <div class="adv-controls-grid">
             <div class="field-group">
               <label for="uvvis-kin-lambda">Hedef Dalga Boyu λmax (nm)</label>
-              <input id="uvvis-kin-lambda" type="number" step="0.1" min="180" max="1200" />
+              <input id="uvvis-kin-lambda" type="number" step="0.1" min="150" max="1200" />
             </div>
             <div class="field-group">
               <label for="uvvis-kin-baseline">Taban / Saçılma Düzeltmesi</label>
@@ -1081,11 +1081,11 @@
             <h2 id="xrd-upload-title">1. Tekli Toz XRD Difraktogramı Yükle (2°–150°)</h2>
             <p id="xrd-upload-sub" class="meta-line">Arka plan düzeltmesi, Bragg d-aralığı, Debye–Scherrer kristalit boyutu (nm) ve kristal faz tanıma.</p>
           </div>
-          <span class="badge-muted">Desteklenen: .txt, .csv, .tsv, .asc, .xlsx, .xls</span>
+          <span class="badge-muted">Desteklenen: .xy, .xye, .dat, .txt, .csv, .tsv, .asc, .xlsx/.xls</span>
         </div>
 
         <div id="xrd-drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="XRD dosyası yükle">
-          <input id="xrd-file-input" type="file" accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx" hidden />
+          <input id="xrd-file-input" type="file" accept=".txt,.csv,.tsv,.asc,.dpt,.xy,.xye,.dat,.xlsx,.xls,.dx,.jdx" hidden />
           <div id="xrd-drop-empty" class="drop-empty-state">
             <div class="drop-svg-wrap" aria-hidden="true">
               <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -1147,7 +1147,7 @@
           <div class="field-group checkbox-group">
             <label class="checkbox-label" for="xrd-use-ai">
               <input id="xrd-use-ai" type="checkbox" checked />
-              <span>Yapay Zeka Raporu</span>
+              <span>Yapay Zeka Raporu Oluştur</span>
             </label>
           </div>
         </div>
@@ -1284,11 +1284,11 @@
             <h2 id="tga-upload-title">1. Tekli Termal Analiz (TGA / DSC) Verisi Yükle</h2>
             <p id="tga-upload-sub" class="meta-line">TGA kütle kaybı basamakları, otomatik DTG türev eğrisi, termal geçiş referans ipuçları veya DSC faz geçişleri.</p>
           </div>
-          <span class="badge-muted">Desteklenen: .txt, .csv, .tsv, .asc, .xlsx, .xls</span>
+          <span class="badge-muted">Desteklenen: .txt, .csv, .tsv, .asc, .dat, .xlsx/.xls</span>
         </div>
 
         <div id="tga-drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="TGA/DSC dosyası yükle">
-          <input id="tga-file-input" type="file" accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx" hidden />
+          <input id="tga-file-input" type="file" accept=".txt,.csv,.tsv,.asc,.dpt,.dat,.xlsx,.xls,.dx,.jdx" hidden />
           <div id="tga-drop-empty" class="drop-empty-state">
             <div class="drop-svg-wrap" aria-hidden="true">
               <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -1466,11 +1466,11 @@
             <h2 id="chrom-upload-title">1. Tekli HPLC / GC Kromatogramı Yükle</h2>
             <p id="chrom-upload-sub" class="meta-line">Otomatik taban çizgisi, trapez pik alanı entegrasyonu (% Alan), teorik plaka (N) ve ayırma gücü (Rs).</p>
           </div>
-          <span class="badge-muted">Desteklenen: .txt, .csv, .tsv, .asc, .xlsx, .xls</span>
+          <span class="badge-muted">Desteklenen: .txt, .csv, .tsv, .asc, .dat, .xlsx/.xls</span>
         </div>
 
         <div id="chrom-drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Kromatogram dosyası yükle">
-          <input id="chrom-file-input" type="file" accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx" hidden />
+          <input id="chrom-file-input" type="file" accept=".txt,.csv,.tsv,.asc,.dpt,.dat,.xlsx,.xls,.dx,.jdx" hidden />
           <div id="chrom-drop-empty" class="drop-empty-state">
             <div class="drop-svg-wrap" aria-hidden="true">
               <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -1653,7 +1653,7 @@
     <div class="drawer-header">
       <div>
         <h2>Özel Laboratuvar Kütüphanem</h2>
-        <p class="meta-line">Kayıtlar yalnızca kendi tarayıcınızda (IndexedDB) saklanır; ekibinizle JSON olarak paylaşabilirsiniz.</p>
+        <p class="meta-line">Kayıtlı FTIR spektrumlarınız yalnızca bu tarayıcıda yerel olarak saklanır; ekip arkadaşlarınızla kütüphane dosyası olarak paylaşabilirsiniz.</p>
       </div>
       <button id="close-custom-lib-btn" class="btn btn-outline btn-sm" type="button">Kapat</button>
     </div>
@@ -1686,8 +1686,8 @@
     </div>
 
     <div class="drawer-toolbar">
-      <button id="custom-lib-export-btn" type="button" class="btn btn-outline btn-sm">JSON Dışa Aktar</button>
-      <button id="custom-lib-import-btn" type="button" class="btn btn-outline btn-sm">JSON İçe Aktar</button>
+      <button id="custom-lib-export-btn" type="button" class="btn btn-outline btn-sm">Kütüphaneyi Dışa Aktar</button>
+      <button id="custom-lib-import-btn" type="button" class="btn btn-outline btn-sm">Kütüphane İçe Aktar</button>
       <input id="custom-lib-import-input" type="file" accept=".json" hidden />
     </div>
 

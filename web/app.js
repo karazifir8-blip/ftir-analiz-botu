@@ -7,6 +7,7 @@ const API_BASE_URL = IS_LOCAL_HOST
 
 const FETCH_TIMEOUT_MS = 90000;
 const HEALTH_TIMEOUT_MS = 65000;
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const MAX_BATCH_FILES = 50;
 const MAX_BATCH_TOTAL_BYTES = 30 * 1024 * 1024;
 const TRASH_ICON_SVG =
@@ -85,7 +86,7 @@ const modulePanels = {
   chromatography: document.getElementById("module-chromatography"),
 };
 
-const tabButtons = document.querySelectorAll(".tab-btn");
+const tabButtons = document.querySelectorAll("#module-ftir > .mode-tabs .tab-btn[data-tab]");
 const singlePane = document.getElementById("single-pane");
 const comparePane = document.getElementById("compare-pane");
 const batchPane = document.getElementById("batch-pane");
@@ -408,6 +409,25 @@ function isTransientNetworkError(err) {
   );
 }
 
+function validateUploadSelection(fileList, maxCount = MAX_BATCH_FILES) {
+  const arr = Array.from(fileList || []);
+  if (!arr.length) return null;
+  if (arr.length > maxCount) {
+    return `En fazla ${maxCount} dosya seçebilirsiniz (seçili: ${arr.length}).`;
+  }
+  const oversized = arr.find((f) => Number(f.size) > MAX_UPLOAD_BYTES);
+  if (oversized) {
+    const mb = (Number(oversized.size) / (1024 * 1024)).toFixed(2);
+    return `'${oversized.name}' dosyası (${mb} MB) 5 MB tekil dosya sınırını aşıyor.`;
+  }
+  const totalBytes = arr.reduce((acc, f) => acc + (Number(f.size) || 0), 0);
+  if (totalBytes > MAX_BATCH_TOTAL_BYTES) {
+    const mb = (totalBytes / (1024 * 1024)).toFixed(2);
+    return `Toplam dosya boyutu (${mb} MB) 30 MB sınırını aşıyor. Lütfen bazı dosyaları kaldırın.`;
+  }
+  return null;
+}
+
 function mergeUniqueFilesSorted(existingFiles, incomingFiles, maxCount = MAX_BATCH_FILES) {
   const combined = [];
   const seen = new Set();
@@ -655,6 +675,11 @@ function switchModule(modKey) {
   Object.entries(modulePanels).forEach(([k, panel]) => {
     if (panel) panel.classList.toggle("hidden", k !== modKey);
   });
+  if (modKey === "ftir") {
+    switchFtirSubTab(activeTab || "single");
+  } else {
+    window.LabAnalytical?.syncSubtabUI?.(modKey);
+  }
   refreshChatVisibility();
 }
 
@@ -880,6 +905,12 @@ if (downloadPlotSvgBtn) {
 
 async function runAnalysis() {
   if (!selectedFile) return;
+  const valErr = validateUploadSelection([selectedFile], 1);
+  if (valErr) {
+    errorBanner.textContent = valErr;
+    errorBanner.classList.remove("hidden");
+    return;
+  }
 
   errorBanner.classList.add("hidden");
   const stepperTimers = startStepper(loadingBanner);
@@ -1830,8 +1861,10 @@ function setCompareFiles(fileList) {
     if (compareSheetsWrap) compareSheetsWrap.innerHTML = "";
     compareSelectedLabel.textContent = "Henüz dosya seçilmedi (2 ila 50 dosya seçin • en fazla 30 MB toplam).";
     compareBtn.disabled = true;
+    compareClearBtn?.classList.add("hidden");
     return;
   }
+  compareClearBtn?.classList.remove("hidden");
 
   renderQueueChips(compareFileChips, compareFiles, (removeIdx) => {
     const next = compareFiles.filter((_, idx) => idx !== removeIdx);
@@ -1853,6 +1886,11 @@ function setCompareFiles(fileList) {
 function addCompareFiles(fileList) {
   const merged = mergeUniqueFilesSorted(compareFiles, fileList, MAX_BATCH_FILES);
   setCompareFiles(merged.files);
+  const valErr = validateUploadSelection(merged.files, MAX_BATCH_FILES);
+  if (valErr) {
+    compareErrorBanner.textContent = valErr;
+    compareErrorBanner.classList.remove("hidden");
+  }
 }
 
 compareDropZone.addEventListener("click", () => compareFileInput.click());
@@ -2486,8 +2524,10 @@ document.getElementById("compare-print-btn")?.addEventListener("click", () => wi
 
 window.LabApp = {
   API_BASE_URL,
+  MAX_UPLOAD_BYTES,
   MAX_BATCH_FILES,
   MAX_BATCH_TOTAL_BYTES,
+  validateUploadSelection,
   fetchWithTimeout,
   mergeUniqueFilesSorted,
   renderQueueChips,
@@ -2524,3 +2564,6 @@ window.LabCustomLibrary?.setOnLibraryChange?.(() => {
 });
 
 checkApiHealth(false);
+// Ensure empty-state clear buttons stay hidden until files are queued
+compareClearBtn?.classList.add("hidden");
+document.getElementById("batch-clear-btn")?.classList.add("hidden");

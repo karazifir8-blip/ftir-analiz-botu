@@ -428,6 +428,7 @@
     const chips = el("batch-file-chips");
     const label = el("batch-selected-label");
     const btn = el("batch-run-btn");
+    const clearBtn = el("batch-clear-btn");
     const err = el("batch-error-banner");
     err?.classList.add("hidden");
 
@@ -440,8 +441,10 @@
       }
       if (label) label.textContent = `4 ila ${maxFiles} spektrum seçin (en fazla 30 MB toplam).`;
       if (btn) btn.disabled = true;
+      clearBtn?.classList.add("hidden");
       return;
     }
+    clearBtn?.classList.remove("hidden");
 
     if (app?.renderQueueChips) {
       app.renderQueueChips(chips, batchFiles, (removeIdx) => {
@@ -474,6 +477,12 @@
       ? app.mergeUniqueFilesSorted(batchFiles, fileList, maxFiles).files
       : [...batchFiles, ...Array.from(fileList || [])].slice(0, maxFiles);
     setBatchFiles(merged);
+    const errMsg = app?.validateUploadSelection?.(merged, maxFiles);
+    const err = el("batch-error-banner");
+    if (err && errMsg) {
+      err.textContent = errMsg;
+      err.classList.remove("hidden");
+    }
   }
 
   function renderBatchPcaPlots() {
