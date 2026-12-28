@@ -1,6 +1,8 @@
-// UV-Vis/Tauc + Kinetik/Beer-Lambert, XRD, TGA/DSC ve HPLC/GC (1–15 Çoklu Seri + Plot Studio)
+// UV-Vis/Tauc + Kinetik/Beer-Lambert, XRD, TGA/DSC ve HPLC/GC (1–50 Çoklu Seri + Plot Studio)
 (function (global) {
   "use strict";
+
+  const MAX_BATCH_FILES = global.LabApp?.MAX_BATCH_FILES || 50;
 
   const MODULES = {
     uvvis: {
@@ -66,10 +68,10 @@
       singleDropTitle: "UV-Vis dosyanızı buraya sürükleyin veya seçin (1 Dosya)",
       singleDropHint: "%T veya Absorbans otomatik algılanır; çoklu dosya bırakırsanız Kinetik / Kalibrasyon sekmesine aktarılır.",
       singleBtn: "UV-Vis & Tauc Analiz Et",
-      batchTitle: "1. Çoklu UV-Vis Serisi Yükle (2–15 Dosya)",
+      batchTitle: "1. Çoklu UV-Vis Serisi Yükle (2–50 Dosya)",
       batchSub: "KÖ, KS, 5 dk, 10 dk gibi dosya adları doğal sayısal sırayla dizilir; C/C₀ kinetiği veya Beer–Lambert kalibrasyonu hesaplanır.",
-      batchDropTitle: "2 ila 15 UV-Vis spektrumunu buraya sürükleyin veya seçin",
-      batchDropHint: "Ölçümler zaman veya derişim sırasına göre dizilir; her dosyanın Excel sayfası ayrı seçilebilir.",
+      batchDropTitle: "2 ila 50 UV-Vis spektrumunu buraya sürükleyin veya seçin (üzerine eklenir)",
+      batchDropHint: "Ölçümler zaman veya derişim sırasına göre dizilir (maks. 30 MB toplam); her dosyanın Excel sayfası ayrı seçilebilir.",
       batchBtn: "Çoklu UV-Vis Serisini Analiz Et",
     },
     xrd: {
@@ -78,10 +80,10 @@
       singleDropTitle: "XRD verinizi (2θ vs Şiddet) buraya sürükleyin veya seçin (1 Dosya)",
       singleDropHint: "Cu / Co / Mo Kα desteği; 2+ dosya bırakırsanız otomatik Çoklu XRD Karşılaştırmaya aktarılır.",
       singleBtn: "XRD Difraktogramını Analiz Et",
-      batchTitle: "1. Çoklu XRD Karşılaştırma (2–15 Dosya)",
+      batchTitle: "1. Çoklu XRD Karşılaştırma (2–50 Dosya)",
       batchSub: "Farklı kalsinasyon sıcaklıkları veya kompozit bileşenlerini yığılmış (Stacked) grafikte kıyaslayın.",
-      batchDropTitle: "2 ila 15 XRD difraktogramını buraya sürükleyin veya seçin",
-      batchDropHint: "Yığılmış (Stacked) görünüm varsayılan olarak açılır; tablodan her serinin faz eşleşmesi incelenebilir.",
+      batchDropTitle: "2 ila 50 XRD difraktogramını buraya sürükleyin veya seçin (üzerine eklenir)",
+      batchDropHint: "Yığılmış (Stacked) görünüm varsayılan olarak açılır (maks. 30 MB toplam); tablodan her serinin faz eşleşmesi incelenebilir.",
       batchBtn: "Çoklu XRD Serisini Karşılaştır",
     },
     tga: {
@@ -90,22 +92,22 @@
       singleDropTitle: "TGA veya DSC dosyanızı buraya sürükleyin veya seçin (1 Dosya)",
       singleDropHint: "Kelvin veya mg birimleri otomatik °C ve % Kütleye çevrilir; 2+ dosyada Çoklu Termal Karşılaştırmaya aktarılır.",
       singleBtn: "Termal Veriyi Analiz Et",
-      batchTitle: "1. Çoklu Termal Karşılaştırma (2–15 Dosya)",
+      batchTitle: "1. Çoklu Termal Karşılaştırma (2–50 Dosya)",
       batchSub: "T₅%, T₅₀%, maks. DTG bozunma sıcaklığı ve son kalıntı (%) değerlerini yan yana kıyaslayın.",
-      batchDropTitle: "2 ila 15 TGA/DSC dosyasını buraya sürükleyin veya seçin",
-      batchDropHint: "Tüm seriler aynı °C eksenine normalize edilerek termal kararlılık tablosu üretilir.",
+      batchDropTitle: "2 ila 50 TGA/DSC dosyasını buraya sürükleyin veya seçin (üzerine eklenir)",
+      batchDropHint: "Tüm seriler aynı °C eksenine normalize edilerek termal kararlılık tablosu üretilir (maks. 30 MB toplam).",
       batchBtn: "Çoklu Termal Seriyi Kıyasla",
     },
     chromatography: {
       singleTitle: "1. Tekli HPLC / GC Kromatogramı Yükle",
       singleSub: "Otomatik taban çizgisi, trapez pik alanı entegrasyonu (% Alan), teorik plaka (N) ve ayırma gücü (Rs).",
       singleDropTitle: "Kromatogram verinizi (Rt vs Sinyal) buraya sürükleyin veya seçin (1 Dosya)",
-      singleDropHint: "Çoklu dosya (2–15 enjeksiyon) bırakırsanız otomatik Çoklu Kromatogram & Pik Takibine aktarılır.",
+      singleDropHint: "Çoklu dosya (2–50 enjeksiyon) bırakırsanız otomatik Çoklu Kromatogram & Pik Takibine aktarılır.",
       singleBtn: "Kromatogramı Analiz Et",
-      batchTitle: "1. Çoklu Kromatogram & Pik Takibi (2–15 Dosya)",
+      batchTitle: "1. Çoklu Kromatogram & Pik Takibi (2–50 Dosya)",
       batchSub: "Birden fazla enjeksiyonu üst üste çizin ve ortak alıkonma sürelerindeki (Rt ±0.2 dk) alan değişimini izleyin.",
-      batchDropTitle: "2 ila 15 kromatogram dosyasını buraya sürükleyin veya seçin",
-      batchDropHint: "Standartlar veya reaksiyon zaman noktaları arasındaki pik alanı (%) değişimleri otomatik tablolanır.",
+      batchDropTitle: "2 ila 50 kromatogram dosyasını buraya sürükleyin veya seçin (üzerine eklenir)",
+      batchDropHint: "Standartlar veya reaksiyon zaman noktaları arasındaki pik alanı (%) değişimleri otomatik tablolanır (maks. 30 MB toplam).",
       batchBtn: "Çoklu Kromatogramları Analiz Et",
     },
   };
@@ -264,7 +266,7 @@
         const fd = new FormData();
         fd.append("file", f);
         try {
-          const resp = await global.LabApp.fetchWithTimeout(`${global.LabApp.API_BASE_URL}/inspect-sheets`, { method: "POST", body: fd }, 25000);
+          const resp = await global.LabApp.fetchWithTimeout(`${global.LabApp.API_BASE_URL}/inspect-sheets`, { method: "POST", body: fd }, 25000, { noRetry: true });
           if (!resp.ok) return { idx, name: f.name, sheets: [] };
           const d = await resp.json();
           return { idx, name: f.name, sheets: Array.isArray(d.sheets) ? d.sheets : [] };
@@ -325,22 +327,53 @@
       el("uvvis-batch-kind-wrap")?.classList.toggle("hidden", sub !== "batch");
     }
 
+    el(`${pfx}-add-btn`)?.classList.toggle("hidden", sub !== "batch");
+    el(`${pfx}-clear-btn`)?.classList.toggle("hidden", sub !== "batch" && !st.files.length);
+
     if (!options.keepRedirectNotice) {
       el(`${pfx}-redirect-notice`)?.classList.add("hidden");
     }
 
     if (!options.preserveFiles) {
       if (sub === "single" && st.files.length > 1) {
-        setModuleFiles(modKey, [st.files[0]]);
+        setModuleFiles(modKey, [st.files[0]], { replace: true });
       } else {
         updateModuleFileUiState(modKey);
       }
     }
   }
 
+  function clearModuleFiles(modKey) {
+    const pfx = MODULES[modKey].prefix;
+    const st = state[modKey];
+    st.files = [];
+    st.sheetSelections = {};
+    const fi = el(`${pfx}-file-input`);
+    if (fi) fi.value = "";
+    el(`${pfx}-redirect-notice`)?.classList.add("hidden");
+    el(`${pfx}-error-banner`)?.classList.add("hidden");
+    const batchWrap = el(`${pfx}-batch-sheets-wrap`);
+    if (batchWrap) {
+      batchWrap.innerHTML = "";
+      batchWrap.classList.add("hidden");
+    }
+    const singleWrap = el(`${pfx}-sheet-wrap`);
+    const singleSel = el(`${pfx}-sheet-select`);
+    if (singleWrap) singleWrap.classList.add("hidden");
+    if (singleSel) singleSel.innerHTML = "";
+    updateModuleFileUiState(modKey);
+  }
+
+  function removeModuleFileAt(modKey, removeIdx) {
+    const st = state[modKey];
+    const next = st.files.filter((_, idx) => idx !== removeIdx);
+    setModuleFiles(modKey, next, { replace: true });
+  }
+
   function updateModuleFileUiState(modKey) {
     const pfx = MODULES[modKey].prefix;
     const st = state[modKey];
+    const app = global.LabApp;
     const sorted = st.files;
     const emptyEl = el(`${pfx}-drop-empty`);
     const cardEl = el(`${pfx}-file-card`);
@@ -349,11 +382,20 @@
     const subEl = el(`${pfx}-file-sub`);
     const chipsEl = el(`${pfx}-batch-chips`);
     const btn = el(`${pfx}-analyze-btn`);
+    const addBtn = el(`${pfx}-add-btn`);
+    const clearBtn = el(`${pfx}-clear-btn`);
+
+    if (addBtn) addBtn.classList.toggle("hidden", st.subtab !== "batch");
+    if (clearBtn) clearBtn.classList.toggle("hidden", st.subtab !== "batch" && !sorted.length);
 
     if (!sorted.length) {
       emptyEl?.classList.remove("hidden");
       cardEl?.classList.add("hidden");
-      chipsEl?.classList.add("hidden");
+      if (app?.renderQueueChips) {
+        app.renderQueueChips(chipsEl, [], null);
+      } else {
+        chipsEl?.classList.add("hidden");
+      }
       if (btn) btn.disabled = true;
       return;
     }
@@ -371,14 +413,22 @@
           ? `${(f.size / 1024).toFixed(1)} KB • Çoklu analiz için en az 2 dosya seçin`
           : `${(f.size / 1024).toFixed(1)} KB • Tekli analiz hazır`;
       }
-      chipsEl?.classList.add("hidden");
+      if (st.subtab === "batch" && app?.renderQueueChips) {
+        app.renderQueueChips(chipsEl, sorted, (idx) => removeModuleFileAt(modKey, idx));
+      } else if (app?.renderQueueChips) {
+        app.renderQueueChips(chipsEl, [], null);
+      } else {
+        chipsEl?.classList.add("hidden");
+      }
       if (btn) btn.disabled = needMore;
     } else {
       if (extEl) extEl.textContent = `${sorted.length}x`;
       if (nameEl) nameEl.textContent = `${sorted.length} Seri Seçildi (Doğal Sıra)`;
       const totalKb = sorted.reduce((acc, f) => acc + f.size, 0) / 1024;
       if (subEl) subEl.textContent = `${totalKb.toFixed(1)} KB toplam • Çoklu seri analizi hazır`;
-      if (chipsEl) {
+      if (app?.renderQueueChips) {
+        app.renderQueueChips(chipsEl, sorted, (idx) => removeModuleFileAt(modKey, idx));
+      } else if (chipsEl) {
         chipsEl.innerHTML = sorted
           .map((f, i) => `<span class="file-chip">${i + 1}. ${esc(f.name)}</span>`)
           .join("");
@@ -388,22 +438,35 @@
     }
   }
 
-  function setModuleFiles(modKey, fileList) {
+  function setModuleFiles(modKey, fileList, opts = {}) {
     const pfx = MODULES[modKey].prefix;
-    const sorted = global.LabPlotStudio
-      ? global.LabPlotStudio.naturalSortFiles(fileList).slice(0, 15)
-      : Array.from(fileList || []).slice(0, 15);
+    const st = state[modKey];
+    const app = global.LabApp;
+    const maxFiles = app?.MAX_BATCH_FILES || MAX_BATCH_FILES;
+    const incomingArr = Array.from(fileList || []);
 
-    if (sorted.length >= 2 && state[modKey].subtab === "single") {
-      state[modKey].files = sorted;
+    if (!opts.replace && st.subtab === "single" && incomingArr.length >= 2) {
+      const merged = app?.mergeUniqueFilesSorted
+        ? app.mergeUniqueFilesSorted(st.files, incomingArr, maxFiles).files
+        : incomingArr.slice(0, maxFiles);
+      st.files = merged;
       switchModuleSubtab(modKey, "batch", { keepRedirectNotice: true, preserveFiles: true });
       const notice = el(`${pfx}-redirect-notice`);
       if (notice) {
-        notice.textContent = `${sorted.length} dosya algılandı — otomatik olarak çoklu karşılaştırma sekmesine aktarıldı.`;
+        notice.textContent = `${merged.length} dosya algılandı — otomatik olarak çoklu karşılaştırma sekmesine aktarıldı.`;
         notice.classList.remove("hidden");
       }
+    } else if (!opts.replace && (st.subtab === "batch" || opts.append)) {
+      const merged = app?.mergeUniqueFilesSorted
+        ? app.mergeUniqueFilesSorted(st.files, incomingArr, maxFiles).files
+        : [...st.files, ...incomingArr].slice(0, maxFiles);
+      st.files = merged;
+      el(`${pfx}-redirect-notice`)?.classList.add("hidden");
     } else {
-      state[modKey].files = sorted;
+      const sorted = app?.mergeUniqueFilesSorted
+        ? app.mergeUniqueFilesSorted([], incomingArr, st.subtab === "batch" ? maxFiles : 1).files
+        : incomingArr.slice(0, st.subtab === "batch" ? maxFiles : 1);
+      st.files = sorted;
       el(`${pfx}-redirect-notice`)?.classList.add("hidden");
     }
 
@@ -455,8 +518,7 @@
         }
       },
       onAddFiles: async (pickedFiles) => {
-        const merged = [...st.files, ...pickedFiles];
-        setModuleFiles(modKey, merged);
+        setModuleFiles(modKey, pickedFiles, { append: true });
         await runModuleAnalysis(modKey, true);
       },
       onExportSessionExtra: () => {
@@ -566,10 +628,12 @@
     if (btn) btn.disabled = true;
 
     try {
-      const resp = await app.fetchWithTimeout(`${app.API_BASE_URL}${endpoint}`, {
-        method: "POST",
-        body: buildFormPayload(modKey, isBatch),
-      });
+      const resp = await app.fetchWithTimeout(
+        `${app.API_BASE_URL}${endpoint}`,
+        { method: "POST", body: buildFormPayload(modKey, isBatch) },
+        90000,
+        { onRetry: (msg) => app.setStepperRetryMessage?.(stepEl, msg) }
+      );
       const payload = await resp.json();
       if (!resp.ok) throw new Error(payload.detail || `İşlem başarısız (Kod: ${resp.status})`);
       app.markSystemReady();
@@ -1644,7 +1708,10 @@
         }
       });
       fi.addEventListener("change", () => {
-        if (fi.files?.length) setModuleFiles(modKey, fi.files);
+        if (fi.files?.length) {
+          setModuleFiles(modKey, fi.files);
+          fi.value = "";
+        }
       });
       dz.addEventListener("dragover", (e) => {
         e.preventDefault();
@@ -1657,6 +1724,13 @@
         if (e.dataTransfer.files?.length) setModuleFiles(modKey, e.dataTransfer.files);
       });
     }
+
+    el(`${idPrefix}-single-clear-btn`)?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      clearModuleFiles(modKey);
+    });
+    el(`${idPrefix}-clear-btn`)?.addEventListener("click", () => clearModuleFiles(modKey));
+    el(`${idPrefix}-add-btn`)?.addEventListener("click", () => fi?.click());
 
     el(`${idPrefix}-batch-sheets-wrap`)?.addEventListener("change", (e) => {
       const sel = e.target.closest(".mod-batch-sheet-sel");

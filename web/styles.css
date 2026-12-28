@@ -398,6 +398,14 @@ body {
   color: var(--muted);
 }
 
+.file-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
 .file-change-pill {
   font-size: 0.8rem;
   font-weight: 600;
@@ -406,6 +414,49 @@ body {
   padding: 5px 10px;
   border-radius: 999px;
   flex-shrink: 0;
+}
+
+.btn-card-clear,
+.btn-clear-trash {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-card-clear {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #dc2626;
+  background: rgba(220, 38, 38, 0.08);
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.btn-card-clear:hover {
+  background: rgba(220, 38, 38, 0.18);
+  border-color: #dc2626;
+}
+
+[data-theme="dark"] .btn-card-clear {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(248, 113, 113, 0.4);
+}
+
+.btn-clear-trash:hover {
+  color: #dc2626;
+  border-color: #dc2626;
+  background: rgba(220, 38, 38, 0.06);
+}
+
+[data-theme="dark"] .btn-clear-trash:hover {
+  color: #fca5a5;
+  border-color: #f87171;
+  background: rgba(239, 68, 68, 0.14);
 }
 
 .file-chips {
@@ -418,14 +469,50 @@ body {
 .file-chip {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   background: var(--primary-soft);
   border: 1px solid var(--primary);
   color: var(--text-strong);
-  padding: 5px 12px;
+  padding: 4px 8px 4px 12px;
   border-radius: 999px;
-  font-size: 0.83rem;
+  font-size: 0.82rem;
   font-weight: 600;
+  max-width: 100%;
+}
+
+.chip-file-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
+
+.chip-remove-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s, color 0.15s, transform 0.1s;
+}
+
+.chip-remove-btn:hover,
+.chip-remove-btn:focus-visible {
+  background: rgba(220, 38, 38, 0.16);
+  color: #dc2626;
+}
+
+[data-theme="dark"] .chip-remove-btn:hover,
+[data-theme="dark"] .chip-remove-btn:focus-visible {
+  background: rgba(239, 68, 68, 0.25);
+  color: #fca5a5;
 }
 
 /* ---------------- CONTROLS & BUTTONS ---------------- */

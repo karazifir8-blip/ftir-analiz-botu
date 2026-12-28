@@ -418,9 +418,13 @@
     return diff;
   }
 
-  /* ------------------ 4. Batch PCA (4-20 Samples) ------------------ */
+  /* ------------------ 4. Batch PCA (4-50 Samples) ------------------ */
   function setBatchFiles(fileList) {
-    batchFiles = Array.from(fileList || []).slice(0, 20);
+    const app = global.LabApp;
+    const maxFiles = app?.MAX_BATCH_FILES || 50;
+    batchFiles = app?.mergeUniqueFilesSorted
+      ? app.mergeUniqueFilesSorted([], fileList, maxFiles).files
+      : Array.from(fileList || []).slice(0, maxFiles);
     const chips = el("batch-file-chips");
     const label = el("batch-selected-label");
     const btn = el("batch-run-btn");
@@ -428,29 +432,48 @@
     err?.classList.add("hidden");
 
     if (!batchFiles.length) {
-      if (chips) {
+      if (app?.renderQueueChips) {
+        app.renderQueueChips(chips, [], null);
+      } else if (chips) {
         chips.classList.add("hidden");
         chips.innerHTML = "";
       }
-      if (label) label.textContent = "4 ila 20 spektrum seçin (en fazla 15 MB toplam).";
+      if (label) label.textContent = `4 ila ${maxFiles} spektrum seçin (en fazla 30 MB toplam).`;
       if (btn) btn.disabled = true;
       return;
     }
 
-    if (chips) {
-      const esc = global.LabApp?.escapeHtml || ((x) => String(x));
+    if (app?.renderQueueChips) {
+      app.renderQueueChips(chips, batchFiles, (removeIdx) => {
+        setBatchFiles(batchFiles.filter((_, idx) => idx !== removeIdx));
+      });
+    } else if (chips) {
+      const esc = app?.escapeHtml || ((x) => String(x));
       chips.innerHTML = batchFiles
         .map((f, i) => `<span class="file-chip">${i + 1}. ${esc(f.name)}</span>`)
         .join("");
       chips.classList.remove("hidden");
     }
+
+    const totalKb = batchFiles.reduce((acc, f) => acc + f.size, 0) / 1024;
     if (batchFiles.length < 4) {
-      if (label) label.textContent = `PCA için en az 4 dosya gerekir (şu an ${batchFiles.length} seçili).`;
+      if (label) {
+        label.textContent = `PCA için en az 4 dosya gerekir (şu an ${batchFiles.length} seçili • ${totalKb.toFixed(1)} KB).`;
+      }
       if (btn) btn.disabled = true;
     } else {
-      if (label) label.textContent = `${batchFiles.length} spektrum analiz için hazır.`;
+      if (label) label.textContent = `${batchFiles.length} spektrum analiz için hazır (${totalKb.toFixed(1)} KB toplam).`;
       if (btn) btn.disabled = false;
     }
+  }
+
+  function addBatchFiles(fileList) {
+    const app = global.LabApp;
+    const maxFiles = app?.MAX_BATCH_FILES || 50;
+    const merged = app?.mergeUniqueFilesSorted
+      ? app.mergeUniqueFilesSorted(batchFiles, fileList, maxFiles).files
+      : [...batchFiles, ...Array.from(fileList || [])].slice(0, maxFiles);
+    setBatchFiles(merged);
   }
 
   function renderBatchPcaPlots() {
@@ -609,10 +632,12 @@
     fd.append("use_ai", el("batch-use-ai")?.checked ? "true" : "false");
 
     try {
-      const resp = await app.fetchWithTimeout(`${app.API_BASE_URL}/analyze/ftir/batch-pca`, {
-        method: "POST",
-        body: fd,
-      });
+      const resp = await app.fetchWithTimeout(
+        `${app.API_BASE_URL}/analyze/ftir/batch-pca`,
+        { method: "POST", body: fd },
+        90000,
+        { onRetry: (msg) => app.setStepperRetryMessage?.(stepEl, msg) }
+      );
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.detail || "Toplu PCA analizi tamamlanamadı.");
       app.markSystemReady?.();
@@ -707,7 +732,10 @@
         }
       });
       bfi.addEventListener("change", () => {
-        if (bfi.files?.length) setBatchFiles(bfi.files);
+        if (bfi.files?.length) {
+          addBatchFiles(bfi.files);
+          bfi.value = "";
+        }
       });
       bdz.addEventListener("dragover", (e) => {
         e.preventDefault();
@@ -717,10 +745,11 @@
       bdz.addEventListener("drop", (e) => {
         e.preventDefault();
         bdz.classList.remove("drag-over");
-        if (e.dataTransfer.files?.length) setBatchFiles(e.dataTransfer.files);
+        if (e.dataTransfer.files?.length) addBatchFiles(e.dataTransfer.files);
       });
     }
 
+    el("batch-add-btn")?.addEventListener("click", () => bfi?.click());
     el("batch-clear-btn")?.addEventListener("click", () => {
       if (bfi) bfi.value = "";
       setBatchFiles([]);

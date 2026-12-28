@@ -15,6 +15,8 @@ from scipy.signal import find_peaks, savgol_filter
 from sklearn.decomposition import PCA
 
 from src.inference import (
+    MAX_BATCH_DISPLAY_POINTS,
+    MAX_BATCH_FILES,
     MAX_DISPLAY_GRID_POINTS,
     SpectrumParseError,
     _extract_peaks,
@@ -448,7 +450,7 @@ def subtract_ftir_spectra(
 
 
 # ---------------------------------------------------------------------------
-# 4. Batch PCA Exploratory Analysis (4-20 Spectra)
+# 4. Batch PCA Exploratory Analysis (4-50 Spectra)
 # ---------------------------------------------------------------------------
 
 
@@ -456,9 +458,11 @@ def analyze_ftir_batch_pca(
     file_items: list[tuple[str, bytes]],
     analyzer: Any | None = None,
 ) -> dict[str, Any]:
-    """Run leakage-safe CO2+ALS+SNV preprocessing and PCA across 4-20 FTIR spectra."""
-    if not (4 <= len(file_items) <= 20):
-        raise ValueError(f"Toplu PCA analizi için 4 ile 20 arası dosya gerekir (gelen: {len(file_items)}).")
+    """Run leakage-safe CO2+ALS+SNV preprocessing and PCA across 4-50 FTIR spectra."""
+    if not (4 <= len(file_items) <= MAX_BATCH_FILES):
+        raise ValueError(
+            f"Toplu PCA analizi için 4 ile {MAX_BATCH_FILES} arası dosya gerekir (gelen: {len(file_items)})."
+        )
 
     parsed_list = [parse_uploaded_spectrum(b, fn) for fn, b in file_items]
     lo = max(float(p.wavenumbers.min()) for p in parsed_list)
@@ -468,7 +472,7 @@ def analyze_ftir_batch_pca(
             f"Numunelerin ortak dalga sayısı aralığı çok dar ({lo:.1f}–{hi:.1f} cm⁻¹)."
         )
 
-    n_pts = min(max(80, int(round((hi - lo) / 4.0)) + 1), MAX_DISPLAY_GRID_POINTS)
+    n_pts = min(max(80, int(round((hi - lo) / 4.0)) + 1), MAX_BATCH_DISPLAY_POINTS)
     wn = np.linspace(lo, hi, n_pts, dtype=np.float64)
     raw_mat = np.vstack([np.interp(wn, p.wavenumbers, p.absorbance) for p in parsed_list])
 

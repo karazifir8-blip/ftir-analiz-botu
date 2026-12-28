@@ -16,6 +16,7 @@ from typing import Any
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -46,7 +47,8 @@ from src.xrd_reference import load_xrd_phases
 
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
-MAX_BATCH_TOTAL_BYTES = 20 * 1024 * 1024  # 20 MB multi-series cap
+MAX_BATCH_TOTAL_BYTES = 30 * 1024 * 1024  # 30 MB multi-series cap
+MAX_BATCH_FILES = 50
 GEMINI_RATE_LIMIT_PER_MIN = 15
 GEMINI_RATE_WINDOW_SEC = 60.0
 GEMINI_TIMEOUT_SECONDS = 25.0
@@ -209,7 +211,7 @@ GEMINI_ANALYZE_SYSTEM_PROMPT = (
 
 GEMINI_COMPARE_SYSTEM_PROMPT = (
     "Sen kıdemli bir FTIR spektroskopisi, malzeme karakterizasyonu ve farmasötik geçimlilik uzmanısın. "
-    "Sana 2 ila 15 spektrumun karşılaştırma özeti verilecek: her numunenin ana pikleri ve ML özeti, "
+    "Sana 2 ila 50 spektrumun karşılaştırma özeti verilecek: her numunenin ana pikleri ve ML özeti, "
     "ikili kosinüs benzerlik matrisi, eşleşen pik kaymaları (Δν̃ cm⁻¹), kaybolan pikler ve yeni oluşan bantlar.\n\n"
     "GÖREV: Şu temel soruyu doğrudan ve bütüncül yanıtlayan yapılandırılmış Türkçe analiz üret:\n"
     "'Karışım veya kompozit oluşmuş mu? İlaç–yardımcı madde geçimliliği veya "
@@ -243,7 +245,7 @@ GEMINI_CHAT_SYSTEM_PROMPT = (
 )
 
 GEMINI_ANALYTICAL_SYSTEM_PROMPT = (
-    "Sen kıdemli bir enstrümantal analiz ve malzeme karakterizasyonu uzmanısın. Sana tekli veya çoklu (1–15 seri) "
+    "Sen kıdemli bir enstrümantal analiz ve malzeme karakterizasyonu uzmanısın. Sana tekli veya çoklu (1–50 seri) "
     "UV-Vis (Tauc bant aralığı, C/C₀ bozunma kinetiği k, t₁/₂, Beer–Lambert kalibrasyonu), XRD (Bragg d-aralığı, "
     "Debye–Scherrer kristalit boyutu, kristallik indeksi ve aday kristal faz eşleşmeleri), TGA/DSC (termal "
     "bozunma basamakları, T₅%, T₅₀%, kalıntı % ve faz geçişi), HPLC/GC (pik alanı %, teorik plaka N, ayırma gücü "
@@ -675,10 +677,12 @@ def create_app() -> FastAPI:
         "null",
         *extra_origins,
     ]
+    origin_regex = r"https://.*\.(web\.app|firebaseapp\.com)$"
+    origin_pattern = re.compile(origin_regex)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=allow_origins,
-        allow_origin_regex=r"https://.*\.(web\.app|firebaseapp\.com)$",
+        allow_origin_regex=origin_regex,
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["*"],
@@ -687,6 +691,25 @@ def create_app() -> FastAPI:
     rate_limiter = _InMemoryRateLimiter()
     app.state.rate_limiter = rate_limiter
 
+    @app.exception_handler(Exception)
+    async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        # Attach explicit CORS headers because Starlette's Exception(500) handler wraps outside CORSMiddleware
+        resp_headers: dict[str, str] = {}
+        req_origin = (request.headers.get("origin") or "").strip()
+        if req_origin and (req_origin in allow_origins or origin_pattern.match(req_origin)):
+            resp_headers["Access-Control-Allow-Origin"] = req_origin
+            resp_headers["Vary"] = "Origin"
+        return JSONResponse(
+            status_code=500,
+            headers=resp_headers,
+            content={
+                "detail": (
+                    "Sunucu tarafında beklenmeyen bir işlem hatası oluştu. "
+                    "Lütfen dosya formatını kontrol edip tekrar deneyin."
+                )
+            },
+        )
+
     @app.get("/health")
     def health() -> dict[str, Any]:
         analyzer = get_analyzer()
@@ -694,6 +717,8 @@ def create_app() -> FastAPI:
             "status": "ok",
             "version": "2.0.0",
             "max_upload_mb": 5,
+            "max_batch_files": MAX_BATCH_FILES,
+            "max_batch_total_mb": MAX_BATCH_TOTAL_BYTES // (1024 * 1024),
             "ai_rate_limit_per_min": GEMINI_RATE_LIMIT_PER_MIN,
             "n_reference_spectra": analyzer.meta_payload["n_reference_spectra"],
             "n_inorganic_5class_spectra": analyzer.meta_payload["n_inorganic_5class_spectra"],
@@ -794,10 +819,10 @@ def create_app() -> FastAPI:
         sheet_names: str = Form(""),
     ) -> dict[str, Any]:
         normalized_mode = _normalize_audience_mode(audience_mode)
-        if not (2 <= len(files) <= 15):
+        if not (2 <= len(files) <= MAX_BATCH_FILES):
             raise HTTPException(
                 status_code=400,
-                detail="Çoklu karşılaştırma için lütfen 2 ile 15 arası spektrum dosyası yükleyin.",
+                detail=f"Çoklu karşılaştırma için lütfen 2 ile {MAX_BATCH_FILES} arası spektrum dosyası yükleyin.",
             )
 
         parsed_sheets = _parse_optional_json_param(sheet_names)
@@ -873,10 +898,10 @@ def create_app() -> FastAPI:
         **runner_kwargs: Any,
     ) -> dict[str, Any]:
         normalized_mode = _normalize_audience_mode(audience_mode)
-        if not (1 <= len(files) <= 15):
+        if not (1 <= len(files) <= MAX_BATCH_FILES):
             raise HTTPException(
                 status_code=400,
-                detail="Çoklu seri analizi için lütfen 1 ile 15 arası dosya yükleyin.",
+                detail=f"Çoklu seri analizi için lütfen 1 ile {MAX_BATCH_FILES} arası dosya yükleyin.",
             )
         parsed_sheets = _parse_optional_json_param(sheet_names)
         file_items = await _read_batch_uploads(files, max_total_bytes=MAX_BATCH_TOTAL_BYTES)
@@ -1001,27 +1026,12 @@ def create_app() -> FastAPI:
         use_ai: bool = Form(True),
     ) -> dict[str, Any]:
         normalized_mode = _normalize_audience_mode(audience_mode)
-        if not (4 <= len(files) <= 20):
+        if not (4 <= len(files) <= MAX_BATCH_FILES):
             raise HTTPException(
                 status_code=400,
-                detail="Toplu PCA analizi için 4 ile 20 arası spektrum dosyası yükleyin.",
+                detail=f"Toplu PCA analizi için 4 ile {MAX_BATCH_FILES} arası spektrum dosyası yükleyin.",
             )
-        file_items: list[tuple[str, bytes]] = []
-        total_bytes = 0
-        for idx, upload in enumerate(files, start=1):
-            content = await upload.read()
-            if len(content) > MAX_UPLOAD_BYTES:
-                raise HTTPException(
-                    status_code=413,
-                    detail=f"'{upload.filename or f'Numune {idx}'}' dosyası 5 MB sınırını aşıyor.",
-                )
-            total_bytes += len(content)
-            if total_bytes > MAX_BATCH_TOTAL_BYTES:
-                raise HTTPException(
-                    status_code=413,
-                    detail="Toplu PCA yüklemesi toplam 20 MB sınırını aşıyor.",
-                )
-            file_items.append((upload.filename or f"sample_{idx}.txt", content))
+        file_items = await _read_batch_uploads(files, max_total_bytes=MAX_BATCH_TOTAL_BYTES)
 
         if use_ai:
             rate_limiter.check_and_record(_get_client_ip(request))

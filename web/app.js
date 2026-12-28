@@ -7,6 +7,10 @@ const API_BASE_URL = IS_LOCAL_HOST
 
 const FETCH_TIMEOUT_MS = 90000;
 const HEALTH_TIMEOUT_MS = 65000;
+const MAX_BATCH_FILES = 50;
+const MAX_BATCH_TOTAL_BYTES = 30 * 1024 * 1024;
+const TRASH_ICON_SVG =
+  '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg>';
 
 const CLASS_LABELS_TR = {
   Polymer_Plastic: "Polimer / Plastik",
@@ -106,6 +110,8 @@ const cutMinInput = document.getElementById("cut-min-cm1");
 const cutMaxInput = document.getElementById("cut-max-cm1");
 const flattenDiamondCheckbox = document.getElementById("flatten-atr-diamond");
 const analyzeBtn = document.getElementById("analyze-btn");
+const singleClearBtn = document.getElementById("single-clear-btn");
+const singleClearAllBtn = document.getElementById("single-clear-all-btn");
 const errorBanner = document.getElementById("error-banner");
 const loadingBanner = document.getElementById("loading-banner");
 const resultsSection = document.getElementById("results-section");
@@ -140,6 +146,7 @@ const compareSampleNoteInput = document.getElementById("compare-sample-note");
 const compareAudienceSelect = document.getElementById("compare-audience-mode");
 const compareUseAiCheckbox = document.getElementById("compare-use-ai-checkbox");
 const compareBtn = document.getElementById("compare-btn");
+const compareAddBtn = document.getElementById("compare-add-btn");
 const compareClearBtn = document.getElementById("compare-clear-btn");
 const compareErrorBanner = document.getElementById("compare-error-banner");
 const compareLoadingBanner = document.getElementById("compare-loading-banner");
@@ -384,6 +391,91 @@ function setStatusPreparing() {
   apiStatusText.textContent = "Analiz Motoru Hazırlanıyor...";
 }
 
+function setStatusReconnecting() {
+  apiStatusBadge.className = "status-pill status-checking";
+  apiStatusText.textContent = "Analiz motoru hazırlanıyor, bağlantı yeniden deneniyor...";
+}
+
+function isTransientNetworkError(err) {
+  if (!err || err.name === "AbortError") return false;
+  const msg = String(err.message || err).toLowerCase();
+  return (
+    err instanceof TypeError ||
+    msg.includes("failed to fetch") ||
+    msg.includes("networkerror") ||
+    msg.includes("network request failed") ||
+    msg.includes("load failed")
+  );
+}
+
+function mergeUniqueFilesSorted(existingFiles, incomingFiles, maxCount = MAX_BATCH_FILES) {
+  const combined = [];
+  const seen = new Set();
+  let duplicatesSkipped = 0;
+
+  const pushUnique = (f) => {
+    if (!f) return;
+    const key = `${f.name}::${Number(f.size) || 0}`;
+    if (seen.has(key)) {
+      duplicatesSkipped += 1;
+      return;
+    }
+    seen.add(key);
+    combined.push(f);
+  };
+
+  (Array.from(existingFiles || [])).forEach(pushUnique);
+  (Array.from(incomingFiles || [])).forEach(pushUnique);
+
+  const sorted = window.LabPlotStudio
+    ? window.LabPlotStudio.naturalSortFiles(combined)
+    : combined.sort((a, b) => a.name.localeCompare(b.name, "tr"));
+
+  const truncated = sorted.length > maxCount;
+  return {
+    files: sorted.slice(0, maxCount),
+    duplicatesSkipped,
+    truncated,
+  };
+}
+
+function renderQueueChips(containerEl, files, onRemoveAt) {
+  if (!containerEl) return;
+  if (!files || !files.length) {
+    containerEl.innerHTML = "";
+    containerEl.classList.add("hidden");
+    return;
+  }
+
+  containerEl.innerHTML = files
+    .map(
+      (f, idx) => `
+      <span class="file-chip">
+        <span class="chip-file-label">${idx + 1}. ${escapeHtml(f.name)} (${(f.size / 1024).toFixed(1)} KB)</span>
+        <button type="button" class="chip-remove-btn" data-remove-idx="${idx}" aria-label="Dosyayı kaldır" title="Bu dosyayı listeden sil">
+          ${TRASH_ICON_SVG}
+        </button>
+      </span>
+    `
+    )
+    .join("");
+  containerEl.classList.remove("hidden");
+
+  if (!containerEl.dataset.queueBound) {
+    containerEl.dataset.queueBound = "1";
+    containerEl.addEventListener("click", (e) => {
+      const btn = e.target.closest(".chip-remove-btn[data-remove-idx]");
+      if (!btn) return;
+      e.stopPropagation();
+      const idx = Number(btn.dataset.removeIdx);
+      if (Number.isInteger(idx) && typeof containerEl._onQueueRemove === "function") {
+        containerEl._onQueueRemove(idx);
+      }
+    });
+  }
+  containerEl._onQueueRemove = onRemoveAt;
+}
+
 function setStatusReady(refCount) {
   systemIsReady = true;
   if (healthRetryTimer) {
@@ -408,7 +500,7 @@ function markSystemReady() {
   }
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
+async function _singleTimedFetch(url, options, timeoutMs) {
   const controller = new AbortController();
   const timerId = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -425,6 +517,38 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS)
   }
 }
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS, retryOpts = {}) {
+  try {
+    return await _singleTimedFetch(url, options, timeoutMs);
+  } catch (err) {
+    if (!retryOpts.noRetry && isTransientNetworkError(err)) {
+      const retryMsg = "Analiz motoru hazırlanıyor, bağlantı otomatik yeniden deneniyor...";
+      setStatusReconnecting();
+      if (typeof retryOpts.onRetry === "function") {
+        retryOpts.onRetry(retryMsg);
+      }
+      fetch(`${API_BASE_URL}/health`).catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      try {
+        return await _singleTimedFetch(url, options, timeoutMs);
+      } catch (retryErr) {
+        if (isTransientNetworkError(retryErr)) {
+          throw new Error(
+            "Sunucuya şu an ulaşılamıyor. İnternet bağlantınızı kontrol edin veya analiz motorunun uyanması için birkaç saniye bekleyip tekrar deneyin."
+          );
+        }
+        throw retryErr;
+      }
+    }
+    if (isTransientNetworkError(err)) {
+      throw new Error(
+        "Sunucuya şu an ulaşılamıyor. İnternet bağlantınızı kontrol edin veya analiz motorunun uyanması için birkaç saniye bekleyip tekrar deneyin."
+      );
+    }
+    throw err;
+  }
+}
+
 async function checkApiHealth(silentRetry = false) {
   if (!IS_LOCAL_HOST && !PROD_API_URL) {
     setStatusPreparing();
@@ -433,7 +557,7 @@ async function checkApiHealth(silentRetry = false) {
   if (!silentRetry) setStatusPreparing();
 
   try {
-    const resp = await fetchWithTimeout(`${API_BASE_URL}/health`, {}, HEALTH_TIMEOUT_MS);
+    const resp = await fetchWithTimeout(`${API_BASE_URL}/health`, {}, HEALTH_TIMEOUT_MS, { noRetry: true });
     if (!resp.ok) throw new Error("Not ready");
     const data = await resp.json();
     setStatusReady(data.n_reference_spectra);
@@ -460,7 +584,7 @@ async function inspectExcelSheets(file) {
   const fd = new FormData();
   fd.append("file", file);
   try {
-    const resp = await fetchWithTimeout(`${API_BASE_URL}/inspect-sheets`, { method: "POST", body: fd }, 25000);
+    const resp = await fetchWithTimeout(`${API_BASE_URL}/inspect-sheets`, { method: "POST", body: fd }, 25000, { noRetry: true });
     if (!resp.ok) return [];
     const data = await resp.json();
     return Array.isArray(data.sheets) ? data.sheets : [];
@@ -481,11 +605,20 @@ async function inspectExcelSheetsForSelect(file, wrapEl, selectEl) {
 }
 
 /* ------------------ Stepped Loader ------------------ */
+function setStepperRetryMessage(stepperEl, msg) {
+  if (!stepperEl || !msg) return;
+  const activeTxt = stepperEl.querySelector(".step-item.active span:last-child");
+  if (activeTxt) activeTxt.textContent = msg;
+}
+
 function startStepper(stepperEl) {
   if (!stepperEl) return [];
   stepperEl.classList.remove("hidden");
   const steps = stepperEl.querySelectorAll(".step-item");
   steps.forEach((s, idx) => {
+    const lbl = s.querySelector("span:last-child");
+    if (lbl && s.dataset.origLabel) lbl.textContent = s.dataset.origLabel;
+    else if (lbl && !s.dataset.origLabel) s.dataset.origLabel = lbl.textContent;
     s.classList.toggle("active", idx === 0);
     s.classList.remove("done");
   });
@@ -594,10 +727,29 @@ function setSelectedFile(file) {
   if (selectedFileLabel) selectedFileLabel.textContent = `${(file.size / 1024).toFixed(1)} KB • Analiz için hazır`;
   dropEmptyState?.classList.add("hidden");
   dropFileCard?.classList.remove("hidden");
+  singleClearAllBtn?.classList.remove("hidden");
   analyzeBtn.disabled = false;
   errorBanner.classList.add("hidden");
   inspectExcelSheetsForSelect(file, singleSheetWrap, singleSheetSelect);
 }
+
+function clearSingleFile() {
+  selectedFile = null;
+  if (fileInput) fileInput.value = "";
+  dropFileCard?.classList.add("hidden");
+  dropEmptyState?.classList.remove("hidden");
+  singleClearAllBtn?.classList.add("hidden");
+  if (singleSheetWrap) singleSheetWrap.classList.add("hidden");
+  if (singleSheetSelect) singleSheetSelect.innerHTML = "";
+  errorBanner.classList.add("hidden");
+  analyzeBtn.disabled = true;
+}
+
+singleClearBtn?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  clearSingleFile();
+});
+singleClearAllBtn?.addEventListener("click", clearSingleFile);
 
 dropZone.addEventListener("click", () => fileInput.click());
 dropZone.addEventListener("keydown", (e) => {
@@ -607,7 +759,10 @@ dropZone.addEventListener("keydown", (e) => {
   }
 });
 fileInput.addEventListener("change", () => {
-  if (fileInput.files && fileInput.files.length > 0) handleSingleOrBatchFtirSelection(fileInput.files);
+  if (fileInput.files && fileInput.files.length > 0) {
+    handleSingleOrBatchFtirSelection(fileInput.files);
+    fileInput.value = "";
+  }
 });
 dropZone.addEventListener("dragover", (e) => {
   e.preventDefault();
@@ -749,10 +904,12 @@ async function runAnalysis() {
   formData.append("use_ai", useAiCheckbox.checked ? "true" : "false");
 
   try {
-    const resp = await fetchWithTimeout(`${API_BASE_URL}/analyze`, {
-      method: "POST",
-      body: formData,
-    });
+    const resp = await fetchWithTimeout(
+      `${API_BASE_URL}/analyze`,
+      { method: "POST", body: formData },
+      FETCH_TIMEOUT_MS,
+      { onRetry: (msg) => setStepperRetryMessage(loadingBanner, msg) }
+    );
     const payload = await resp.json();
     if (!resp.ok) {
       throw new Error(payload.detail || `İstek tamamlanamadı (Kod: ${resp.status})`);
@@ -924,8 +1081,7 @@ function getFtirCompareStudio() {
       renderComparePlot(lastCompareResult);
     },
     onAddFiles: async (pickedFiles) => {
-      const merged = [...compareFiles, ...pickedFiles];
-      setCompareFiles(merged);
+      addCompareFiles(pickedFiles);
       if (compareFiles.length >= 2) {
         await runComparison(true);
       }
@@ -1663,35 +1819,40 @@ compareSheetsWrap?.addEventListener("change", (e) => {
 
 function setCompareFiles(fileList) {
   document.getElementById("ftir-redirect-notice")?.classList.add("hidden");
-  compareFiles = window.LabPlotStudio
-    ? window.LabPlotStudio.naturalSortFiles(fileList).slice(0, 15)
-    : Array.from(fileList || []).slice(0, 15);
+  compareFiles = mergeUniqueFilesSorted([], fileList, MAX_BATCH_FILES).files;
   compareErrorBanner.classList.add("hidden");
   window.LabWorkbench?.clearSubtractCache?.();
   if (subtractControlsBar) subtractControlsBar.classList.add("hidden");
 
   if (compareFiles.length === 0) {
-    compareFileChips.classList.add("hidden");
-    compareFileChips.innerHTML = "";
+    renderQueueChips(compareFileChips, [], null);
     compareSheetsWrap?.classList.add("hidden");
-    compareSelectedLabel.textContent = "Henüz dosya seçilmedi (2 ila 15 dosya seçin).";
+    if (compareSheetsWrap) compareSheetsWrap.innerHTML = "";
+    compareSelectedLabel.textContent = "Henüz dosya seçilmedi (2 ila 50 dosya seçin • en fazla 30 MB toplam).";
     compareBtn.disabled = true;
     return;
   }
 
-  compareFileChips.innerHTML = compareFiles
-    .map((f, idx) => `<span class="file-chip">${idx + 1}. ${escapeHtml(f.name)} (${(f.size / 1024).toFixed(1)} KB)</span>`)
-    .join("");
-  compareFileChips.classList.remove("hidden");
+  renderQueueChips(compareFileChips, compareFiles, (removeIdx) => {
+    const next = compareFiles.filter((_, idx) => idx !== removeIdx);
+    setCompareFiles(next);
+  });
   populateCompareSheets(compareFiles);
 
+  const totalKb = compareFiles.reduce((acc, f) => acc + f.size, 0) / 1024;
   if (compareFiles.length < 2) {
-    compareSelectedLabel.textContent = "Karşılaştırma için en az 2 dosya seçilmelidir (şu an 1 seçili).";
+    compareSelectedLabel.textContent = `Karşılaştırma için en az 2 dosya seçilmelidir (şu an 1 seçili • ${totalKb.toFixed(1)} KB).`;
     compareBtn.disabled = true;
   } else {
-    compareSelectedLabel.textContent = `${compareFiles.length} dosya seçildi (doğal sıra • hedef: ${compareFiles[compareFiles.length - 1].name}).`;
+    compareSelectedLabel.textContent =
+      `${compareFiles.length} dosya seçildi (${totalKb.toFixed(1)} KB toplam • doğal sıra • hedef: ${compareFiles[compareFiles.length - 1].name}).`;
     compareBtn.disabled = false;
   }
+}
+
+function addCompareFiles(fileList) {
+  const merged = mergeUniqueFilesSorted(compareFiles, fileList, MAX_BATCH_FILES);
+  setCompareFiles(merged.files);
 }
 
 compareDropZone.addEventListener("click", () => compareFileInput.click());
@@ -1701,8 +1862,12 @@ compareDropZone.addEventListener("keydown", (e) => {
     compareFileInput.click();
   }
 });
+compareAddBtn?.addEventListener("click", () => compareFileInput.click());
 compareFileInput.addEventListener("change", () => {
-  if (compareFileInput.files && compareFileInput.files.length > 0) setCompareFiles(compareFileInput.files);
+  if (compareFileInput.files && compareFileInput.files.length > 0) {
+    addCompareFiles(compareFileInput.files);
+    compareFileInput.value = "";
+  }
 });
 compareDropZone.addEventListener("dragover", (e) => {
   e.preventDefault();
@@ -1712,11 +1877,11 @@ compareDropZone.addEventListener("dragleave", () => compareDropZone.classList.re
 compareDropZone.addEventListener("drop", (e) => {
   e.preventDefault();
   compareDropZone.classList.remove("drag-over");
-  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) setCompareFiles(e.dataTransfer.files);
+  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) addCompareFiles(e.dataTransfer.files);
 });
 
 compareClearBtn.addEventListener("click", () => {
-  compareFileInput.value = "";
+  if (compareFileInput) compareFileInput.value = "";
   setCompareFiles([]);
 });
 
@@ -1774,7 +1939,7 @@ comparePlotPngBtn?.addEventListener("click", () => window.LabPlot?.downloadImage
 comparePlotSvgBtn?.addEventListener("click", () => window.LabPlot?.downloadImage("compare-plot", "svg", "ftir_coklu_vektorel"));
 
 async function runComparison(preserveStyles = false) {
-  if (compareFiles.length < 2 || compareFiles.length > 15) return;
+  if (compareFiles.length < 2 || compareFiles.length > MAX_BATCH_FILES) return;
 
   compareErrorBanner.classList.add("hidden");
   const stepperTimers = startStepper(compareLoadingBanner);
@@ -1792,7 +1957,12 @@ async function runComparison(preserveStyles = false) {
   formData.append("use_ai", compareUseAiCheckbox.checked ? "true" : "false");
 
   try {
-    const resp = await fetchWithTimeout(`${API_BASE_URL}/compare`, { method: "POST", body: formData });
+    const resp = await fetchWithTimeout(
+      `${API_BASE_URL}/compare`,
+      { method: "POST", body: formData },
+      FETCH_TIMEOUT_MS,
+      { onRetry: (msg) => setStepperRetryMessage(compareLoadingBanner, msg) }
+    );
     const payload = await resp.json();
     if (!resp.ok) throw new Error(payload.detail || `Karşılaştırma tamamlanamadı (Kod: ${resp.status})`);
     markSystemReady();
@@ -2316,7 +2486,12 @@ document.getElementById("compare-print-btn")?.addEventListener("click", () => wi
 
 window.LabApp = {
   API_BASE_URL,
+  MAX_BATCH_FILES,
+  MAX_BATCH_TOTAL_BYTES,
   fetchWithTimeout,
+  mergeUniqueFilesSorted,
+  renderQueueChips,
+  setStepperRetryMessage,
   escapeHtml,
   translateChemClass,
   renderAiSection,

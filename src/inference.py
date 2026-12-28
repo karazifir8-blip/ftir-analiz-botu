@@ -63,6 +63,8 @@ MAX_EXCEL_ROWS = 50_000
 MAX_CONSECUTIVE_EMPTY_ROWS = 100
 MAX_SPECTRUM_POINTS = 100_000
 MAX_DISPLAY_GRID_POINTS = 5_000
+MAX_BATCH_FILES = 50
+MAX_BATCH_DISPLAY_POINTS = 1_500
 
 _SUB_TABLE = str.maketrans("0123456789-", "₀₁₂₃₄₅₆₇₈₉₋")
 _SUP_TABLE = str.maketrans("0123456789+-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻")
@@ -1695,10 +1697,10 @@ class FTIRAnalyzer:
         files: list[tuple[str, bytes]],
         sheet_names: list[str | None] | None = None,
     ) -> dict[str, Any]:
-        """Compare 2 to 15 FTIR spectra: overlay, cosine similarity, and peak shifts (Δν)."""
-        if not (2 <= len(files) <= 15):
+        """Compare 2 to 50 FTIR spectra: overlay, cosine similarity, and peak shifts (Δν)."""
+        if not (2 <= len(files) <= MAX_BATCH_FILES):
             raise SpectrumParseError(
-                f"Çoklu karşılaştırma için 2 ile 15 arası spektrum gerekir (gelen: {len(files)})."
+                f"Çoklu karşılaştırma için 2 ile {MAX_BATCH_FILES} arası spektrum gerekir (gelen: {len(files)})."
             )
 
         parsed_list = [
@@ -1716,7 +1718,7 @@ class FTIRAnalyzer:
                 f"Spektrumların ortak dalga sayısı aralığı çok dar ({overlap_lo:.1f}–{overlap_hi:.1f} cm⁻¹)."
             )
 
-        n_pts = min(max(50, int(round((overlap_hi - overlap_lo) / 4.0)) + 1), MAX_DISPLAY_GRID_POINTS)
+        n_pts = min(max(50, int(round((overlap_hi - overlap_lo) / 4.0)) + 1), MAX_BATCH_DISPLAY_POINTS)
         shared_wn = np.linspace(overlap_lo, overlap_hi, n_pts)
 
         raw_mat = np.vstack([np.interp(shared_wn, p.wavenumbers, p.absorbance) for p in parsed_list])

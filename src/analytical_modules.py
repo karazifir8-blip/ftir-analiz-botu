@@ -16,6 +16,7 @@ from scipy.signal import find_peaks, peak_widths, savgol_filter
 from scipy.stats import linregress
 
 from src.inference import (
+    MAX_BATCH_FILES,
     MAX_DISPLAY_GRID_POINTS,
     SpectrumParseError,
     _detect_and_convert_y_unit,
@@ -321,6 +322,7 @@ def analyze_xrd_bytes(
     anode: str = "Cu",
     shape_factor_k: float = 0.9,
     peak_sensitivity: str = "medium",
+    max_pts: int = 4000,
 ) -> dict[str, Any]:
     """Analyze powder XRD pattern: ALS baseline, Bragg d-spacing, Debye–Scherrer D, crystallinity."""
     anode_clean = (anode or "Cu").strip().capitalize()
@@ -342,7 +344,7 @@ def analyze_xrd_bytes(
             f"2θ aralığı XRD sınırı (2°–150°) dışında veya çok dar: {x_min:.2f}°–{x_max:.2f}°."
         )
 
-    tt, y_raw, step_deg = _to_uniform_grid(parsed.x, parsed.y, min_pts=60, max_pts=4000)
+    tt, y_raw, step_deg = _to_uniform_grid(parsed.x, parsed.y, min_pts=60, max_pts=max_pts)
     y_shift = y_raw - min(0.0, float(np.min(y_raw)))
     corrector = ALSBaselineCorrector(lam=1e5, p=0.01, n_iter=10).fit(y_shift[None, :])
     baseline = corrector.estimate_baselines(y_shift[None, :])[0]
@@ -448,6 +450,7 @@ def analyze_tga_bytes(
     filename: str,
     sheet_name: str | None = None,
     mode: str = "tga",
+    max_pts: int = 2500,
 ) -> dict[str, Any]:
     """Analyze TGA (with DTG steps) or DSC (endo/exo thermal events)."""
     mode_key = (mode or "tga").strip().lower()
@@ -476,7 +479,7 @@ def analyze_tga_bytes(
             f"{t_min:.1f}–{t_max:.1f} °C."
         )
 
-    temp, y_u, dt = _to_uniform_grid(t_raw, y_raw, min_pts=60, max_pts=2500)
+    temp, y_u, dt = _to_uniform_grid(t_raw, y_raw, min_pts=60, max_pts=max_pts)
 
     if mode_key == "tga":
         y0 = float(y_u[0])
@@ -640,6 +643,7 @@ def analyze_chromatography_bytes(
     filename: str,
     sheet_name: str | None = None,
     peak_sensitivity: str = "medium",
+    max_pts: int = 4000,
 ) -> dict[str, Any]:
     """Analyze HPLC/GC chromatogram: ALS baseline, % peak area, W0.5, plates N, and resolution Rs."""
     sens_key = (peak_sensitivity or "medium").strip().lower()
@@ -653,7 +657,7 @@ def analyze_chromatography_bytes(
             f"Alıkonma süresi ekseni geçersiz veya çok dar: {x_min:.3f}–{x_max:.3f}."
         )
 
-    rt, y_raw, dt = _to_uniform_grid(parsed.x, parsed.y, min_pts=80, max_pts=4000)
+    rt, y_raw, dt = _to_uniform_grid(parsed.x, parsed.y, min_pts=80, max_pts=max_pts)
     y_shift = y_raw - min(0.0, float(np.min(y_raw)))
     corrector = ALSBaselineCorrector(lam=5e5, p=0.001, n_iter=15).fit(y_shift[None, :])
     baseline = corrector.estimate_baselines(y_shift[None, :])[0]
@@ -793,9 +797,11 @@ def analyze_uvvis_batch_bytes(
     use_als_for_kinetics: bool = False,
     series_values: list[Any] | dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Analyze 1–15 UV-Vis spectra in natural time/conc order + kinetics & Beer-Lambert fit."""
-    if not (1 <= len(file_items) <= 15):
-        raise ValueError(f"Çoklu UV-Vis analizi için 1 ile 15 arası dosya gerekir (gelen: {len(file_items)}).")
+    """Analyze 1–50 UV-Vis spectra in natural time/conc order + kinetics & Beer-Lambert fit."""
+    if not (1 <= len(file_items) <= MAX_BATCH_FILES):
+        raise ValueError(
+            f"Çoklu UV-Vis analizi için 1 ile {MAX_BATCH_FILES} arası dosya gerekir (gelen: {len(file_items)})."
+        )
 
     mode_key = (kinetics_mode or "degradation").strip().lower()
     if mode_key not in {"degradation", "calibration"}:
@@ -811,7 +817,7 @@ def analyze_uvvis_batch_bytes(
             fname,
             sheet_name=rec["sheet_name"],
             transition_type=transition_type,
-            max_pts=1500,
+            max_pts=1400,
         )
         meta = extract_series_metadata_from_filename(fname)
         override_val = _safe_float(rec["user_value"])
@@ -1009,9 +1015,11 @@ def analyze_xrd_batch_bytes(
     shape_factor_k: float = 0.9,
     peak_sensitivity: str = "medium",
 ) -> dict[str, Any]:
-    """Analyze 1–15 powder XRD patterns in natural order with summary table & phase candidates."""
-    if not (1 <= len(file_items) <= 15):
-        raise ValueError(f"Çoklu XRD analizi için 1 ile 15 arası dosya gerekir (gelen: {len(file_items)}).")
+    """Analyze 1–50 powder XRD patterns in natural order with summary table & phase candidates."""
+    if not (1 <= len(file_items) <= MAX_BATCH_FILES):
+        raise ValueError(
+            f"Çoklu XRD analizi için 1 ile {MAX_BATCH_FILES} arası dosya gerekir (gelen: {len(file_items)})."
+        )
 
     sorted_recs = _sort_batch_items(file_items, sheet_names=sheet_names)
     series_out: list[dict[str, Any]] = []
@@ -1026,6 +1034,7 @@ def analyze_xrd_batch_bytes(
             anode=anode,
             shape_factor_k=shape_factor_k,
             peak_sensitivity=peak_sensitivity,
+            max_pts=1400,
         )
         sm = res["summary"]
         strongest_pk = max(res["peaks"], key=lambda p: p["relative_intensity_pct"], default=None)
@@ -1095,9 +1104,11 @@ def analyze_tga_batch_bytes(
     sheet_names: list[str | None] | None = None,
     mode: str = "tga",
 ) -> dict[str, Any]:
-    """Analyze 1–15 TGA or DSC thermograms and compare thermal stability milestones."""
-    if not (1 <= len(file_items) <= 15):
-        raise ValueError(f"Çoklu TGA/DSC analizi için 1 ile 15 arası dosya gerekir (gelen: {len(file_items)}).")
+    """Analyze 1–50 TGA or DSC thermograms and compare thermal stability milestones."""
+    if not (1 <= len(file_items) <= MAX_BATCH_FILES):
+        raise ValueError(
+            f"Çoklu TGA/DSC analizi için 1 ile {MAX_BATCH_FILES} arası dosya gerekir (gelen: {len(file_items)})."
+        )
 
     sorted_recs = _sort_batch_items(file_items, sheet_names=sheet_names)
     series_out: list[dict[str, Any]] = []
@@ -1105,7 +1116,9 @@ def analyze_tga_batch_bytes(
 
     for idx, rec in enumerate(sorted_recs):
         fname = rec["filename"]
-        res = analyze_tga_bytes(rec["file_bytes"], fname, sheet_name=rec["sheet_name"], mode=mode)
+        res = analyze_tga_bytes(
+            rec["file_bytes"], fname, sheet_name=rec["sheet_name"], mode=mode, max_pts=1200
+        )
         sm = res["summary"]
         meta = extract_series_metadata_from_filename(fname)
 
@@ -1165,9 +1178,11 @@ def analyze_chromatography_batch_bytes(
     sheet_names: list[str | None] | None = None,
     peak_sensitivity: str = "medium",
 ) -> dict[str, Any]:
-    """Analyze 1–15 HPLC/GC chromatograms and track peak area changes across Rt (±0.2)."""
-    if not (1 <= len(file_items) <= 15):
-        raise ValueError(f"Çoklu HPLC/GC analizi için 1 ile 15 arası dosya gerekir (gelen: {len(file_items)}).")
+    """Analyze 1–50 HPLC/GC chromatograms and track peak area changes across Rt (±0.2)."""
+    if not (1 <= len(file_items) <= MAX_BATCH_FILES):
+        raise ValueError(
+            f"Çoklu HPLC/GC analizi için 1 ile {MAX_BATCH_FILES} arası dosya gerekir (gelen: {len(file_items)})."
+        )
 
     sorted_recs = _sort_batch_items(file_items, sheet_names=sheet_names)
     series_out: list[dict[str, Any]] = []
@@ -1176,7 +1191,11 @@ def analyze_chromatography_batch_bytes(
     for idx, rec in enumerate(sorted_recs):
         fname = rec["filename"]
         res = analyze_chromatography_bytes(
-            rec["file_bytes"], fname, sheet_name=rec["sheet_name"], peak_sensitivity=peak_sensitivity
+            rec["file_bytes"],
+            fname,
+            sheet_name=rec["sheet_name"],
+            peak_sensitivity=peak_sensitivity,
+            max_pts=1400,
         )
         sm = res["summary"]
         meta = extract_series_metadata_from_filename(fname)
