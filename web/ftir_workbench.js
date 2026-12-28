@@ -778,5 +778,6 @@
     getSubtractCache: () => subtractCache,
     getBatchPcaResult: () => lastBatchResult,
     redrawBatchPca: renderBatchPcaPlots,
+    setBatchFiles,
   };
 })(window);

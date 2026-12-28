@@ -22,6 +22,7 @@ from src.inference import (
     parse_generic_xy,
 )
 from src.preprocess import ALSBaselineCorrector
+from src.tga_reference import match_thermal_hints
 from src.xrd_reference import match_xrd_phases
 
 
@@ -530,6 +531,13 @@ def analyze_tga_bytes(
         total_loss = round(max(0.0, float(mass_pct[0] - mass_pct[-1])), 2)
         residue = round(float(mass_pct[-1]), 2)
         max_dtg_pk = max(steps, key=lambda s: abs(s["dtg_peak_pct_per_c"]), default=None)
+        thermal_hints = match_thermal_hints(
+            mode="tga",
+            steps=steps,
+            total_loss_pct=total_loss,
+            residue_pct=residue,
+            top_k=5,
+        )
 
         return {
             "analysis_type": "tga",
@@ -550,6 +558,7 @@ def analyze_tga_bytes(
             },
             "steps": steps,
             "peaks": steps,
+            "thermal_hints": thermal_hints,
             "summary": {
                 "mode": "tga",
                 "n_steps": len(steps),
@@ -594,6 +603,7 @@ def analyze_tga_bytes(
         )
     dsc_peaks.sort(key=lambda p: p["t_peak_c"])
     strongest_dsc = max(dsc_peaks, key=lambda p: p["rel_strength_pct"], default=None)
+    dsc_hints = match_thermal_hints(mode="dsc", peaks=dsc_peaks, top_k=5)
 
     return {
         "analysis_type": "tga",
@@ -614,6 +624,7 @@ def analyze_tga_bytes(
         },
         "steps": [],
         "peaks": dsc_peaks,
+        "thermal_hints": dsc_hints,
         "summary": {
             "mode": "dsc",
             "n_peaks": len(dsc_peaks),

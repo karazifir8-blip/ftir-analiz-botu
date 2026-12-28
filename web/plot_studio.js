@@ -657,12 +657,18 @@
       if (el("xtitle")) el("xtitle").value = txt;
     }
 
+    function setStacked(flag) {
+      state.style.stacked = Boolean(flag);
+      syncInputsFromStyle();
+    }
+
     return {
       setSeries,
       getSeries: () => state.series,
       getStyle: () => state.style,
       setStyleYTitle,
       setStyleXTitle,
+      setStacked,
       applyPalette,
       syncInputsFromStyle,
       renderSeriesTable,

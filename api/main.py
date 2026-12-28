@@ -42,6 +42,7 @@ from src.inference import (
     UnsupportedSpectrumFormatError,
     inspect_excel_sheets,
 )
+from src.xrd_reference import load_xrd_phases
 
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
@@ -256,8 +257,10 @@ GEMINI_ANALYTICAL_SYSTEM_PROMPT = (
     "Kullanıcı bir numune notu girdiyse beklenen malzeme, reaksiyon veya saflık hedefiyle uyumu değerlendir; "
     "not yoksa gözlenen karakterizasyon profilini özetle.\n"
     "### 3. Öne Çıkan Sayısal Bulgular\n"
-    "Tablodaki temel pikleri, bozunma basamaklarını veya bant aralığı/kromatografi metriklerini kimyasal/fiziksel "
-    "anlamlarıyla değerlendir; kesin kanıt gerektiren yorumları 'doğrulanmalı' olarak işaretle.\n"
+    "Tablodaki temel pikleri, bozunma basamaklarını (varsa TGA/DSC `thermal_hints` içindeki olası referans "
+    "aralıklarını mutlaka 'olası referans aralığı — doğrulanmalı' ifadesiyle belirterek) veya bant "
+    "aralığı/kromatografi metriklerini kimyasal/fiziksel anlamlarıyla değerlendir; kesin kanıt gerektiren "
+    "yorumları 'doğrulanmalı' olarak işaretle.\n"
     "### 4. Deney Raporu / Tez Özeti ve Sıradaki Adım\n"
     "Seçilen okuyucu moduna uygun, doğrudan rapora kopyalanabilecek 3–4 cümlelik özet paragrafı yaz ve "
     "sonucu doğrulayacak 1–2 tamamlayıcı teknik öner.\n\n"
@@ -694,6 +697,7 @@ def create_app() -> FastAPI:
             "ai_rate_limit_per_min": GEMINI_RATE_LIMIT_PER_MIN,
             "n_reference_spectra": analyzer.meta_payload["n_reference_spectra"],
             "n_inorganic_5class_spectra": analyzer.meta_payload["n_inorganic_5class_spectra"],
+            "n_xrd_reference_phases": len(load_xrd_phases()),
             "own_ftir_excluded_from_training": analyzer.meta_payload["own_ftir_excluded_from_training"],
             "source_counts": analyzer.meta_payload.get("source_counts", {}),
             "superclass_classes": analyzer.meta_payload.get("superclass_classes", []),

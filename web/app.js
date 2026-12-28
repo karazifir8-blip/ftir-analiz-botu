@@ -437,6 +437,10 @@ async function checkApiHealth(silentRetry = false) {
     if (!resp.ok) throw new Error("Not ready");
     const data = await resp.json();
     setStatusReady(data.n_reference_spectra);
+    if (data.n_xrd_reference_phases) {
+      const badge = document.getElementById("xrd-phases-count-badge");
+      if (badge) badge.textContent = `${Number(data.n_xrd_reference_phases).toLocaleString("tr-TR")} Faz Taranır`;
+    }
   } catch {
     if (!systemIsReady) {
       setStatusPreparing();
@@ -558,10 +562,28 @@ function handleSingleOrBatchFtirSelection(fileList) {
   if (arr.length >= 2) {
     setCompareFiles(arr);
     switchFtirSubTab("compare");
+    const notice = document.getElementById("ftir-redirect-notice");
+    const nText = document.getElementById("ftir-redirect-text");
+    const pcaBtn = document.getElementById("ftir-goto-pca-btn");
+    if (notice) {
+      if (nText) {
+        nText.textContent = `${arr.length} dosya algılandı — Çoklu Kıyas & Çıkarma (A − kB) sekmesine aktarıldı.`;
+      }
+      pcaBtn?.classList.toggle("hidden", arr.length < 4);
+      notice.classList.remove("hidden");
+    }
     return;
   }
   setSelectedFile(arr[0]);
 }
+
+document.getElementById("ftir-goto-pca-btn")?.addEventListener("click", () => {
+  if (compareFiles.length >= 4 && window.LabWorkbench?.setBatchFiles) {
+    window.LabWorkbench.setBatchFiles(compareFiles);
+  }
+  document.getElementById("ftir-redirect-notice")?.classList.add("hidden");
+  switchFtirSubTab("batch");
+});
 
 function setSelectedFile(file) {
   selectedFile = file;
@@ -1640,6 +1662,7 @@ compareSheetsWrap?.addEventListener("change", (e) => {
 });
 
 function setCompareFiles(fileList) {
+  document.getElementById("ftir-redirect-notice")?.classList.add("hidden");
   compareFiles = window.LabPlotStudio
     ? window.LabPlotStudio.naturalSortFiles(fileList).slice(0, 15)
     : Array.from(fileList || []).slice(0, 15);

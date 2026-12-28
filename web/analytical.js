@@ -59,8 +59,60 @@
     },
   };
 
+  const SUBTAB_COPY = {
+    uvvis: {
+      singleTitle: "1. Tekli UV-Vis Spektrumu Yükle (180–1200 nm)",
+      singleSub: "λmax soğurma pikleri ve otomatik Tauc Plot optik bant aralığı (Eg) hesaplaması.",
+      singleDropTitle: "UV-Vis dosyanızı buraya sürükleyin veya seçin (1 Dosya)",
+      singleDropHint: "%T veya Absorbans otomatik algılanır; çoklu dosya bırakırsanız Kinetik / Kalibrasyon sekmesine aktarılır.",
+      singleBtn: "UV-Vis & Tauc Analiz Et",
+      batchTitle: "1. Çoklu UV-Vis Serisi Yükle (2–15 Dosya)",
+      batchSub: "KÖ, KS, 5 dk, 10 dk gibi dosya adları doğal sayısal sırayla dizilir; C/C₀ kinetiği veya Beer–Lambert kalibrasyonu hesaplanır.",
+      batchDropTitle: "2 ila 15 UV-Vis spektrumunu buraya sürükleyin veya seçin",
+      batchDropHint: "Ölçümler zaman veya derişim sırasına göre dizilir; her dosyanın Excel sayfası ayrı seçilebilir.",
+      batchBtn: "Çoklu UV-Vis Serisini Analiz Et",
+    },
+    xrd: {
+      singleTitle: "1. Tekli Toz XRD Difraktogramı Yükle (2°–150°)",
+      singleSub: "Arka plan düzeltmesi, Bragg d-aralığı, Debye–Scherrer kristalit boyutu (nm) ve kristal faz tanıma.",
+      singleDropTitle: "XRD verinizi (2θ vs Şiddet) buraya sürükleyin veya seçin (1 Dosya)",
+      singleDropHint: "Cu / Co / Mo Kα desteği; 2+ dosya bırakırsanız otomatik Çoklu XRD Karşılaştırmaya aktarılır.",
+      singleBtn: "XRD Difraktogramını Analiz Et",
+      batchTitle: "1. Çoklu XRD Karşılaştırma (2–15 Dosya)",
+      batchSub: "Farklı kalsinasyon sıcaklıkları veya kompozit bileşenlerini yığılmış (Stacked) grafikte kıyaslayın.",
+      batchDropTitle: "2 ila 15 XRD difraktogramını buraya sürükleyin veya seçin",
+      batchDropHint: "Yığılmış (Stacked) görünüm varsayılan olarak açılır; tablodan her serinin faz eşleşmesi incelenebilir.",
+      batchBtn: "Çoklu XRD Serisini Karşılaştır",
+    },
+    tga: {
+      singleTitle: "1. Tekli Termal Analiz (TGA / DSC) Verisi Yükle",
+      singleSub: "TGA kütle kaybı basamakları, otomatik DTG türev eğrisi, termal geçiş referans ipuçları veya DSC faz geçişleri.",
+      singleDropTitle: "TGA veya DSC dosyanızı buraya sürükleyin veya seçin (1 Dosya)",
+      singleDropHint: "Kelvin veya mg birimleri otomatik °C ve % Kütleye çevrilir; 2+ dosyada Çoklu Termal Karşılaştırmaya aktarılır.",
+      singleBtn: "Termal Veriyi Analiz Et",
+      batchTitle: "1. Çoklu Termal Karşılaştırma (2–15 Dosya)",
+      batchSub: "T₅%, T₅₀%, maks. DTG bozunma sıcaklığı ve son kalıntı (%) değerlerini yan yana kıyaslayın.",
+      batchDropTitle: "2 ila 15 TGA/DSC dosyasını buraya sürükleyin veya seçin",
+      batchDropHint: "Tüm seriler aynı °C eksenine normalize edilerek termal kararlılık tablosu üretilir.",
+      batchBtn: "Çoklu Termal Seriyi Kıyasla",
+    },
+    chromatography: {
+      singleTitle: "1. Tekli HPLC / GC Kromatogramı Yükle",
+      singleSub: "Otomatik taban çizgisi, trapez pik alanı entegrasyonu (% Alan), teorik plaka (N) ve ayırma gücü (Rs).",
+      singleDropTitle: "Kromatogram verinizi (Rt vs Sinyal) buraya sürükleyin veya seçin (1 Dosya)",
+      singleDropHint: "Çoklu dosya (2–15 enjeksiyon) bırakırsanız otomatik Çoklu Kromatogram & Pik Takibine aktarılır.",
+      singleBtn: "Kromatogramı Analiz Et",
+      batchTitle: "1. Çoklu Kromatogram & Pik Takibi (2–15 Dosya)",
+      batchSub: "Birden fazla enjeksiyonu üst üste çizin ve ortak alıkonma sürelerindeki (Rt ±0.2 dk) alan değişimini izleyin.",
+      batchDropTitle: "2 ila 15 kromatogram dosyasını buraya sürükleyin veya seçin",
+      batchDropHint: "Standartlar veya reaksiyon zaman noktaları arasındaki pik alanı (%) değişimleri otomatik tablolanır.",
+      batchBtn: "Çoklu Kromatogramları Analiz Et",
+    },
+  };
+
   const state = {
     uvvis: {
+      subtab: "single",
       files: [],
       sheetSelections: {},
       mode: "single",
@@ -75,6 +127,7 @@
       kinComputed: null,
     },
     xrd: {
+      subtab: "single",
       files: [],
       sheetSelections: {},
       mode: "single",
@@ -88,6 +141,7 @@
       studio: null,
     },
     tga: {
+      subtab: "single",
       files: [],
       sheetSelections: {},
       mode: "single",
@@ -99,6 +153,7 @@
       studio: null,
     },
     chromatography: {
+      subtab: "single",
       files: [],
       sheetSelections: {},
       mode: "single",
@@ -235,13 +290,58 @@
     batchWrap.classList.remove("hidden");
   }
 
-  function setModuleFiles(modKey, fileList) {
+  function switchModuleSubtab(modKey, targetSubtab, options = {}) {
+    const st = state[modKey];
     const pfx = MODULES[modKey].prefix;
-    const sorted = global.LabPlotStudio
-      ? global.LabPlotStudio.naturalSortFiles(fileList).slice(0, 15)
-      : Array.from(fileList || []).slice(0, 15);
-    state[modKey].files = sorted;
+    const copy = SUBTAB_COPY[modKey];
+    const sub = targetSubtab === "batch" ? "batch" : "single";
+    st.subtab = sub;
 
+    document.querySelectorAll(`.module-subtabs [data-mod="${modKey}"]`).forEach((btn) => {
+      const active = btn.dataset.subtab === sub;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+
+    const fi = el(`${pfx}-file-input`);
+    if (fi) {
+      fi.multiple = sub === "batch";
+    }
+    if (copy) {
+      const titleEl = el(`${pfx}-upload-title`);
+      const subEl = el(`${pfx}-upload-sub`);
+      const dTitle = el(`${pfx}-drop-title`);
+      const dHint = el(`${pfx}-drop-hint`);
+      const btn = el(`${pfx}-analyze-btn`);
+      if (titleEl) titleEl.textContent = sub === "batch" ? copy.batchTitle : copy.singleTitle;
+      if (subEl) subEl.textContent = sub === "batch" ? copy.batchSub : copy.singleSub;
+      if (dTitle) dTitle.textContent = sub === "batch" ? copy.batchDropTitle : copy.singleDropTitle;
+      if (dHint) dHint.textContent = sub === "batch" ? copy.batchDropHint : copy.singleDropHint;
+      if (btn) btn.textContent = sub === "batch" ? copy.batchBtn : copy.singleBtn;
+    }
+
+    if (modKey === "uvvis") {
+      el("uvvis-tauc-field-wrap")?.classList.toggle("hidden", sub === "batch");
+      el("uvvis-batch-kind-wrap")?.classList.toggle("hidden", sub !== "batch");
+    }
+
+    if (!options.keepRedirectNotice) {
+      el(`${pfx}-redirect-notice`)?.classList.add("hidden");
+    }
+
+    if (!options.preserveFiles) {
+      if (sub === "single" && st.files.length > 1) {
+        setModuleFiles(modKey, [st.files[0]]);
+      } else {
+        updateModuleFileUiState(modKey);
+      }
+    }
+  }
+
+  function updateModuleFileUiState(modKey) {
+    const pfx = MODULES[modKey].prefix;
+    const st = state[modKey];
+    const sorted = st.files;
     const emptyEl = el(`${pfx}-drop-empty`);
     const cardEl = el(`${pfx}-file-card`);
     const extEl = el(`${pfx}-file-ext`);
@@ -249,7 +349,6 @@
     const subEl = el(`${pfx}-file-sub`);
     const chipsEl = el(`${pfx}-batch-chips`);
     const btn = el(`${pfx}-analyze-btn`);
-    const err = el(`${pfx}-error-banner`);
 
     if (!sorted.length) {
       emptyEl?.classList.remove("hidden");
@@ -266,8 +365,14 @@
       const extMatch = (f.name || "").match(/\.([^.]+)$/);
       if (extEl) extEl.textContent = extMatch ? extMatch[1].toUpperCase() : "DOSYA";
       if (nameEl) nameEl.textContent = f.name;
-      if (subEl) subEl.textContent = `${(f.size / 1024).toFixed(1)} KB • Tekli analiz hazır`;
+      const needMore = st.subtab === "batch";
+      if (subEl) {
+        subEl.textContent = needMore
+          ? `${(f.size / 1024).toFixed(1)} KB • Çoklu analiz için en az 2 dosya seçin`
+          : `${(f.size / 1024).toFixed(1)} KB • Tekli analiz hazır`;
+      }
       chipsEl?.classList.add("hidden");
+      if (btn) btn.disabled = needMore;
     } else {
       if (extEl) extEl.textContent = `${sorted.length}x`;
       if (nameEl) nameEl.textContent = `${sorted.length} Seri Seçildi (Doğal Sıra)`;
@@ -279,11 +384,32 @@
           .join("");
         chipsEl.classList.remove("hidden");
       }
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function setModuleFiles(modKey, fileList) {
+    const pfx = MODULES[modKey].prefix;
+    const sorted = global.LabPlotStudio
+      ? global.LabPlotStudio.naturalSortFiles(fileList).slice(0, 15)
+      : Array.from(fileList || []).slice(0, 15);
+
+    if (sorted.length >= 2 && state[modKey].subtab === "single") {
+      state[modKey].files = sorted;
+      switchModuleSubtab(modKey, "batch", { keepRedirectNotice: true, preserveFiles: true });
+      const notice = el(`${pfx}-redirect-notice`);
+      if (notice) {
+        notice.textContent = `${sorted.length} dosya algılandı — otomatik olarak çoklu karşılaştırma sekmesine aktarıldı.`;
+        notice.classList.remove("hidden");
+      }
+    } else {
+      state[modKey].files = sorted;
+      el(`${pfx}-redirect-notice`)?.classList.add("hidden");
     }
 
-    if (btn) btn.disabled = false;
-    err?.classList.add("hidden");
-    inspectBatchExcelSheets(modKey, sorted);
+    el(`${pfx}-error-banner`)?.classList.add("hidden");
+    updateModuleFileUiState(modKey);
+    inspectBatchExcelSheets(modKey, state[modKey].files);
   }
 
   function ensureStudio(modKey) {
@@ -401,7 +527,16 @@
     fd.append("use_ai", el(`${pfx}-use-ai`)?.checked ? "true" : "false");
 
     if (modKey === "uvvis") {
-      fd.append("transition_type", el("uvvis-transition")?.value || "direct");
+      if (isBatch) {
+        const kinKind = el("uvvis-batch-analysis-kind")?.value || "degradation";
+        fd.append("kinetics_mode", kinKind === "calibration" ? "calibration" : "degradation");
+        const targetLam = el("uvvis-upload-target-lambda")?.value?.trim();
+        if (targetLam) fd.append("target_wavelength_nm", targetLam);
+        const upBase = el("uvvis-upload-baseline")?.value || "none";
+        if (upBase === "als") fd.append("use_als_for_kinetics", "true");
+      } else {
+        fd.append("transition_type", el("uvvis-transition")?.value || "direct");
+      }
     } else if (modKey === "xrd") {
       fd.append("anode", el("xrd-anode")?.value || "Cu");
       fd.append("shape_factor_k", el("xrd-k-factor")?.value || "0.9");
@@ -531,6 +666,9 @@
       return { filename: s.filename, label: s.series_label || undefined, dataByView };
     });
     studio.setSeries(items, preserveStyles);
+    if (modKey === "xrd" && !preserveStyles && studio.setStacked) {
+      studio.setStacked(true);
+    }
   }
 
   /* ------------------ Unified Plot Renderers (Single & Multi-Series via Studio) ------------------ */
@@ -1032,7 +1170,7 @@
     if (!tbody) return;
     const matches = data?.phase_matches || [];
     if (!matches.length) {
-      tbody.innerHTML = `<tr><td colspan="6">±0.04 Å d-toleransı içinde eşleşen aday kristal faz bulunamadı.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7">±0.04 Å d-toleransı içinde eşleşen aday kristal faz bulunamadı.</td></tr>`;
       return;
     }
     tbody.innerHTML = matches
@@ -1042,6 +1180,7 @@
           <tr class="${isActive ? "peak-row-active" : ""}">
             <td class="mono"><strong>${idx + 1}</strong></td>
             <td><strong>${esc(ph.phase_name)}</strong><div class="meta-line">${esc(ph.reference_code)}</div></td>
+            <td><span class="hint-cat-pill">${esc(ph.category || "İnorganik")}</span></td>
             <td>${esc(ph.crystal_system)}</td>
             <td class="mono"><strong>%${ph.score.toFixed(1)}</strong></td>
             <td class="mono">${ph.matched_peaks}/${ph.total_ref_peaks} (Δd=${ph.mean_abs_delta_d_a} Å)</td>
@@ -1054,6 +1193,44 @@
         `;
       })
       .join("");
+  }
+
+  function renderTgaThermalHints(tgaData) {
+    const card = el("tga-hints-card");
+    const body = el("tga-hints-body");
+    const disc = el("tga-hints-disclaimer");
+    const badge = el("tga-hints-count-badge");
+    if (!card || !body) return;
+    const hints = tgaData?.thermal_hints;
+    const cands = hints?.candidate_materials || [];
+    if (!hints || !cands.length) {
+      card.classList.add("hidden");
+      body.innerHTML = "";
+      return;
+    }
+    if (disc && hints.disclaimer) disc.textContent = hints.disclaimer;
+    if (badge && hints.n_reference_materials) {
+      badge.textContent = `${hints.n_reference_materials} Referans Madde Taranır`;
+    }
+    body.innerHTML = cands
+      .map((c) => {
+        const resTxt = c.expected_residue_pct ? ` • Beklenen kalıntı: %${c.expected_residue_pct[0]}–${c.expected_residue_pct[1]}` : "";
+        const bullets = (c.highlights || []).map((h) => `<li>${esc(h)}</li>`).join("");
+        return `
+          <div class="hint-card-item">
+            <div class="hint-card-head">
+              <div>
+                <strong>${esc(c.material)}</strong>
+                <div class="meta-line mono">Uyum: ${c.match_score}${resTxt}</div>
+              </div>
+              <span class="hint-cat-pill">${esc(c.category)}</span>
+            </div>
+            ${bullets ? `<ul class="hint-bullets">${bullets}</ul>` : ""}
+          </div>
+        `;
+      })
+      .join("");
+    card.classList.remove("hidden");
   }
 
   function renderXrdSingleDetails(xrdData) {
@@ -1182,6 +1359,7 @@
           : `<tr><td colspan="6">Belirgin bozunma basamağı tespit edilemedi.</td></tr>`;
       }
       renderTgaPlot();
+      renderTgaThermalHints(data);
     } else if (modKey === "chromatography") {
       el("chrom-batch-card")?.classList.add("hidden");
       const sm = data.summary;
@@ -1251,7 +1429,17 @@
       el("uvvis-kpi-4").textContent = sm.rate_constant_k != null ? `k = ${sm.rate_constant_k}` : "-";
       el("uvvis-kpi-4-sub").textContent = sm.kinetics_r2 != null ? `R² = ${sm.kinetics_r2}` : "Kinetik Fit";
       renderUvvisPlot();
-      initUvvisKineticsPanel(data);
+      const uvKinKind = el("uvvis-batch-analysis-kind")?.value || "degradation";
+      if (uvKinKind === "compare") {
+        el("uvvis-kinetics-card")?.classList.add("hidden");
+        state.uvvis.kinComputed = null;
+      } else {
+        state.uvvis.kinTab = uvKinKind === "calibration" ? "beer" : "deg";
+        document.querySelectorAll("[data-kin-tab]").forEach((b) => {
+          b.classList.toggle("active", b.dataset.kinTab === state.uvvis.kinTab);
+        });
+        initUvvisKineticsPanel(data);
+      }
       el("uvvis-table-body").innerHTML = refSer?.peaks?.length
         ? refSer.peaks
             .map(
@@ -1299,6 +1487,7 @@
         )
         .join("");
     } else if (modKey === "tga") {
+      el("tga-hints-card")?.classList.add("hidden");
       el("tga-meta-summary").textContent = `${data.n_series} termogram • Mod: ${data.mode.toUpperCase()}`;
       el("tga-kpi-1").textContent = `${data.n_series} Seri`;
       el("tga-kpi-1-sub").textContent = `${data.mode.toUpperCase()} Çoklu Kıyas`;
@@ -1639,6 +1828,15 @@
   }
 
   function init() {
+    document.querySelectorAll(".module-subtabs .tab-btn[data-mod][data-subtab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        switchModuleSubtab(btn.dataset.mod, btn.dataset.subtab);
+      });
+    });
+    ["uvvis", "xrd", "tga", "chromatography"].forEach((k) => {
+      switchModuleSubtab(k, "single", { preserveFiles: true });
+    });
+
     wireModule("uvvis", "uvvis");
     wireModule("xrd", "xrd");
     wireModule("tga", "tga");

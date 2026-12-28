@@ -789,7 +789,7 @@ def _estimate_spectrum_snr(y_als: np.ndarray) -> float:
 def harmonize_open_v4_datasets(
     config: dict[str, Any] | None = None,
     project_root: Path | None = None,
-    max_per_group: int = 10,
+    max_per_group: int = 20,
     dup_cos_threshold: float = 0.992,
 ) -> dict[str, Any]:
     """Pruned, balanced, deduplicated v4 harmonization -> ``open_harmonized_v4_wide.csv``.

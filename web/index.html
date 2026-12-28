@@ -10,14 +10,14 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="styles.css?v=5.0" />
+  <link rel="stylesheet" href="styles.css?v=5.5" />
   <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
-  <script src="plot_engine.js?v=5.0" defer></script>
-  <script src="plot_studio.js?v=5.0" defer></script>
-  <script src="custom_library.js?v=5.0" defer></script>
-  <script src="ftir_workbench.js?v=5.0" defer></script>
-  <script src="app.js?v=5.0" defer></script>
-  <script src="analytical.js?v=5.0" defer></script>
+  <script src="plot_engine.js?v=5.5" defer></script>
+  <script src="plot_studio.js?v=5.5" defer></script>
+  <script src="custom_library.js?v=5.5" defer></script>
+  <script src="ftir_workbench.js?v=5.5" defer></script>
+  <script src="app.js?v=5.5" defer></script>
+  <script src="analytical.js?v=5.5" defer></script>
 </head>
 <body>
   <header class="hero">
@@ -114,7 +114,7 @@
                   <path d="M24 18V6m0 0-4 4m4-4 4 4" />
                 </svg>
               </div>
-              <p class="drop-title">Dosyanızı buraya sürükleyip bırakın veya bilgisayarınızdan seçin (1–15 Dosya)</p>
+              <p class="drop-title">Dosyanızı buraya sürükleyip bırakın veya bilgisayarınızdan seçin (1 Dosya)</p>
               <p class="drop-hint">Thermo .spa, Bruker OPUS .0, çok sayfalı Excel, JASCO, PerkinElmer ve JCAMP-DX desteklenir.</p>
             </div>
             <div id="drop-file-card" class="file-preview-card hidden">
@@ -534,6 +534,11 @@
             <p id="compare-selected-label" class="drop-hint">Dosyalar doğal sayısal sırayla dizilir; son dosya hedef numune kabul edilir.</p>
           </div>
 
+          <div id="ftir-redirect-notice" class="alert alert-info hidden">
+            <span id="ftir-redirect-text">2+ dosya algılandı — Çoklu Kıyas sekmesine aktarıldı.</span>
+            <button id="ftir-goto-pca-btn" type="button" class="btn btn-outline btn-sm hidden">Toplu PCA (4–20 Numune) Moduna Aktar</button>
+          </div>
+
           <div id="compare-file-chips" class="file-chips hidden"></div>
           <div id="compare-sheets-wrap" class="compare-sheets-wrap hidden"></div>
 
@@ -783,17 +788,26 @@
 
     <!-- ===================== MODÜL 2: UV-VIS & TAUC ===================== -->
     <section id="module-uvvis" class="module-panel hidden">
+      <nav class="mode-tabs module-subtabs no-print" role="tablist" aria-label="UV-Vis Analiz Modu">
+        <button id="uvvis-subtab-single" type="button" class="tab-btn active" data-mod="uvvis" data-subtab="single" role="tab" aria-selected="true">
+          Tekli UV-Vis &amp; Tauc
+        </button>
+        <button id="uvvis-subtab-batch" type="button" class="tab-btn" data-mod="uvvis" data-subtab="batch" role="tab" aria-selected="false">
+          Çoklu Seri &amp; Kinetik / Kalibrasyon (2–15 Dosya)
+        </button>
+      </nav>
+
       <section class="card upload-card">
         <div class="card-header">
           <div>
-            <h2>1. UV-Vis Spektrumu Yükle (1–15 Dosya • 180–1200 nm)</h2>
-            <p class="meta-line">1 dosya: λmax &amp; Tauc (Eg); 2–15 dosya: zaman serisi bozunma kinetiği (C/C₀, ln(C₀/C)) ve Beer–Lambert kalibrasyonu.</p>
+            <h2 id="uvvis-upload-title">1. Tekli UV-Vis Spektrumu Yükle (180–1200 nm)</h2>
+            <p id="uvvis-upload-sub" class="meta-line">λmax soğurma pikleri ve otomatik Tauc Plot optik bant aralığı (Eg) hesaplaması.</p>
           </div>
           <span class="badge-muted">Desteklenen: .txt, .csv, .tsv, .asc, .xlsx, .xls, .dx</span>
         </div>
 
-        <div id="uvvis-drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="UV-Vis dosyası yükle (1–15 dosya)">
-          <input id="uvvis-file-input" type="file" multiple accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx" hidden />
+        <div id="uvvis-drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="UV-Vis dosyası yükle">
+          <input id="uvvis-file-input" type="file" accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx" hidden />
           <div id="uvvis-drop-empty" class="drop-empty-state">
             <div class="drop-svg-wrap" aria-hidden="true">
               <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -801,8 +815,8 @@
                 <path d="M24 18V6m0 0-4 4m4-4 4 4" />
               </svg>
             </div>
-            <p class="drop-title">UV-Vis dosyalarınızı buraya sürükleyin veya seçin (1–15 Dosya)</p>
-            <p class="drop-hint">KÖ, KS, 5 dk, 10 dk gibi dosya adları doğal sırayla dizilir; çoklu yüklemede kinetik &amp; kalibrasyon otomatik açılır.</p>
+            <p id="uvvis-drop-title" class="drop-title">UV-Vis dosyanızı buraya sürükleyin veya seçin (1 Dosya)</p>
+            <p id="uvvis-drop-hint" class="drop-hint">%T veya Absorbans otomatik algılanır; çoklu dosya bırakırsanız Kinetik / Kalibrasyon sekmesine aktarılır.</p>
           </div>
         <div id="uvvis-file-card" class="file-preview-card hidden">
             <div class="file-ext-pill" id="uvvis-file-ext">TXT</div>
@@ -810,10 +824,11 @@
               <div class="file-preview-name" id="uvvis-file-name">uvvis.txt</div>
               <div class="file-preview-sub" id="uvvis-file-sub">Hazır</div>
             </div>
-            <span class="file-change-pill">Dosyaları Değiştir</span>
+            <span class="file-change-pill">Dosya Seç</span>
           </div>
         </div>
 
+        <div id="uvvis-redirect-notice" class="alert alert-info hidden"></div>
         <div id="uvvis-batch-chips" class="file-chips hidden"></div>
         <div id="uvvis-batch-sheets-wrap" class="compare-sheets-wrap hidden"></div>
         <div id="uvvis-sheet-wrap" class="sheet-picker-bar hidden">
@@ -824,9 +839,9 @@
         <div class="controls-grid v2-controls-grid">
           <div class="field-group">
             <label for="uvvis-sample-note">Numune / Boya / Yarı İletken Notu (Opsiyonel)</label>
-            <input id="uvvis-sample-note" type="text" placeholder="Örn: ZnO ince film, Methyl Violet UV bozunması..." maxlength="300" />
+            <input id="uvvis-sample-note" type="text" placeholder="Örn: ZnO ince film, boyar madde UV bozunması..." maxlength="300" />
           </div>
-          <div class="field-group">
+          <div id="uvvis-tauc-field-wrap" class="field-group">
             <label for="uvvis-transition">Tauc Geçiş Tipi</label>
             <select id="uvvis-transition">
               <option value="direct" selected>Doğrudan Geçiş (n = 2)</option>
@@ -838,6 +853,28 @@
               <input id="uvvis-use-ai" type="checkbox" checked />
               <span>Yapay Zeka Raporu Oluştur</span>
             </label>
+          </div>
+        </div>
+
+        <div id="uvvis-batch-kind-wrap" class="uvvis-multi-controls hidden">
+          <div class="field-group">
+            <label for="uvvis-batch-analysis-kind">Çoklu Analiz Türü</label>
+            <select id="uvvis-batch-analysis-kind">
+              <option value="degradation" selected>Bozunma Kinetiği (C/C₀ &amp; ln C₀/C)</option>
+              <option value="calibration">Beer–Lambert Kalibrasyonu</option>
+              <option value="compare">Sadece Üst Üste Kıyas</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="uvvis-upload-target-lambda">Hedef λmax (nm — Boşsa Otomatik)</label>
+            <input id="uvvis-upload-target-lambda" type="number" step="0.1" min="180" max="1200" placeholder="Otomatik" />
+          </div>
+          <div class="field-group">
+            <label for="uvvis-upload-baseline">Taban Düzeltme (Kinetik)</label>
+            <select id="uvvis-upload-baseline">
+              <option value="none" selected>Yok (Ham Absorbans)</option>
+              <option value="als">ALS Taban Düzeltmeli</option>
+            </select>
           </div>
         </div>
 
@@ -1000,25 +1037,34 @@
 
     <!-- ===================== MODÜL 3: XRD DİFRAKSİYON ===================== -->
     <section id="module-xrd" class="module-panel hidden">
+      <nav class="mode-tabs module-subtabs no-print" role="tablist" aria-label="XRD Analiz Modu">
+        <button id="xrd-subtab-single" type="button" class="tab-btn active" data-mod="xrd" data-subtab="single" role="tab" aria-selected="true">
+          Tekli XRD &amp; Faz Tanıma
+        </button>
+        <button id="xrd-subtab-batch" type="button" class="tab-btn" data-mod="xrd" data-subtab="batch" role="tab" aria-selected="false">
+          Çoklu XRD Karşılaştırma (2–15 Dosya)
+        </button>
+      </nav>
+
       <section class="card upload-card">
         <div class="card-header">
           <div>
-            <h2>1. Toz XRD Difraktogramı Yükle (1–15 Dosya • 2°–150°)</h2>
-            <p class="meta-line">Arka plan düzeltmesi, Bragg d-aralığı, Debye–Scherrer kristalit boyutu (nm) ve aday kristal faz tanıma.</p>
+            <h2 id="xrd-upload-title">1. Tekli Toz XRD Difraktogramı Yükle (2°–150°)</h2>
+            <p id="xrd-upload-sub" class="meta-line">Arka plan düzeltmesi, Bragg d-aralığı, Debye–Scherrer kristalit boyutu (nm) ve kristal faz tanıma.</p>
           </div>
           <span class="badge-muted">Desteklenen: .txt, .csv, .tsv, .asc, .xlsx, .xls</span>
         </div>
 
-        <div id="xrd-drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="XRD dosyası yükle (1–15 dosya)">
-          <input id="xrd-file-input" type="file" multiple accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx" hidden />
+        <div id="xrd-drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="XRD dosyası yükle">
+          <input id="xrd-file-input" type="file" accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx" hidden />
           <div id="xrd-drop-empty" class="drop-empty-state">
             <div class="drop-svg-wrap" aria-hidden="true">
               <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M6 38h8l3-16 3 16h5l4-26 4 26h9" />
               </svg>
             </div>
-            <p class="drop-title">XRD verilerinizi (2θ vs Şiddet) buraya sürükleyin veya seçin (1–15 Dosya)</p>
-            <p class="drop-hint">Çoklu yüklemede üst üste / yığılmış grafik ve kristallik karşılaştırma tablosu otomatik oluşur.</p>
+            <p id="xrd-drop-title" class="drop-title">XRD verinizi (2θ vs Şiddet) buraya sürükleyin veya seçin (1 Dosya)</p>
+            <p id="xrd-drop-hint" class="drop-hint">Cu / Co / Mo Kα desteği; 2+ dosya bırakırsanız otomatik Çoklu XRD Karşılaştırmaya aktarılır.</p>
           </div>
           <div id="xrd-file-card" class="file-preview-card hidden">
             <div class="file-ext-pill" id="xrd-file-ext">TXT</div>
@@ -1026,10 +1072,11 @@
               <div class="file-preview-name" id="xrd-file-name">xrd.csv</div>
               <div class="file-preview-sub" id="xrd-file-sub">Hazır</div>
             </div>
-            <span class="file-change-pill">Dosyaları Değiştir</span>
+            <span class="file-change-pill">Dosya Seç</span>
           </div>
         </div>
 
+        <div id="xrd-redirect-notice" class="alert alert-info hidden"></div>
         <div id="xrd-batch-chips" class="file-chips hidden"></div>
         <div id="xrd-batch-sheets-wrap" class="compare-sheets-wrap hidden"></div>
         <div id="xrd-sheet-wrap" class="sheet-picker-bar hidden">
@@ -1153,12 +1200,13 @@
             <div class="card-header">
               <div>
                 <h2>4. Aday Kristal Fazlar (Search-Match)</h2>
-                <p class="meta-line">d-aralığı eşleşmesine göre aday kristal fazlar ve difraktogram üzerine çubuk bindirme.</p>
+                <p id="xrd-phases-sub" class="meta-line">d-aralığı eşleşmesine göre aday kristal fazlar ve difraktogram üzerine çubuk bindirme.</p>
               </div>
+              <span id="xrd-phases-count-badge" class="badge-muted">450 Faz Taranır</span>
             </div>
             <div class="table-wrap peaks-scroll">
               <table>
-                <thead><tr><th>#</th><th>Faz</th><th>Sistem</th><th>Skor</th><th>Eşleşme</th><th class="no-print">Grafik</th></tr></thead>
+                <thead><tr><th>#</th><th>Faz</th><th>Kategori</th><th>Sistem</th><th>Skor</th><th>Eşleşme</th><th class="no-print">Grafik</th></tr></thead>
                 <tbody id="xrd-phases-body"></tbody>
               </table>
             </div>
@@ -1181,17 +1229,26 @@
 
     <!-- ===================== MODÜL 4: TGA / DSC ===================== -->
     <section id="module-tga" class="module-panel hidden">
+      <nav class="mode-tabs module-subtabs no-print" role="tablist" aria-label="TGA/DSC Analiz Modu">
+        <button id="tga-subtab-single" type="button" class="tab-btn active" data-mod="tga" data-subtab="single" role="tab" aria-selected="true">
+          Tekli TGA / DSC
+        </button>
+        <button id="tga-subtab-batch" type="button" class="tab-btn" data-mod="tga" data-subtab="batch" role="tab" aria-selected="false">
+          Çoklu Termal Karşılaştırma (2–15 Dosya)
+        </button>
+      </nav>
+
       <section class="card upload-card">
         <div class="card-header">
           <div>
-            <h2>1. Termal Analiz (TGA / DSC) Verisi Yükle (1–15 Dosya)</h2>
-            <p class="meta-line">TGA kütle kaybı basamakları, otomatik DTG türev eğrisi, T₅% / T₅₀% kararlılık kıyaslaması veya DSC faz geçişleri.</p>
+            <h2 id="tga-upload-title">1. Tekli Termal Analiz (TGA / DSC) Verisi Yükle</h2>
+            <p id="tga-upload-sub" class="meta-line">TGA kütle kaybı basamakları, otomatik DTG türev eğrisi, termal geçiş referans ipuçları veya DSC faz geçişleri.</p>
           </div>
           <span class="badge-muted">Desteklenen: .txt, .csv, .tsv, .asc, .xlsx, .xls</span>
         </div>
 
-        <div id="tga-drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="TGA/DSC dosyası yükle (1–15 dosya)">
-          <input id="tga-file-input" type="file" multiple accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx" hidden />
+        <div id="tga-drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="TGA/DSC dosyası yükle">
+          <input id="tga-file-input" type="file" accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx" hidden />
           <div id="tga-drop-empty" class="drop-empty-state">
             <div class="drop-svg-wrap" aria-hidden="true">
               <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -1199,8 +1256,8 @@
                 <path d="M24 38v-8m-4 4h8" opacity="0.55" />
               </svg>
             </div>
-            <p class="drop-title">TGA veya DSC dosyalarınızı buraya sürükleyin veya seçin (1–15 Dosya)</p>
-            <p class="drop-hint">Kelvin veya mg birimleri otomatik °C ve % Kütleye çevrilir; çoklu yüklemede termal kararlılık tablosu açılır.</p>
+            <p id="tga-drop-title" class="drop-title">TGA veya DSC dosyanızı buraya sürükleyin veya seçin (1 Dosya)</p>
+            <p id="tga-drop-hint" class="drop-hint">Kelvin veya mg birimleri otomatik °C ve % Kütleye çevrilir; 2+ dosyada Çoklu Termal Karşılaştırmaya aktarılır.</p>
           </div>
           <div id="tga-file-card" class="file-preview-card hidden">
             <div class="file-ext-pill" id="tga-file-ext">CSV</div>
@@ -1208,10 +1265,11 @@
               <div class="file-preview-name" id="tga-file-name">tga.csv</div>
               <div class="file-preview-sub" id="tga-file-sub">Hazır</div>
             </div>
-            <span class="file-change-pill">Dosyaları Değiştir</span>
+            <span class="file-change-pill">Dosya Seç</span>
           </div>
         </div>
 
+        <div id="tga-redirect-notice" class="alert alert-info hidden"></div>
         <div id="tga-batch-chips" class="file-chips hidden"></div>
         <div id="tga-batch-sheets-wrap" class="compare-sheets-wrap hidden"></div>
         <div id="tga-sheet-wrap" class="sheet-picker-bar hidden">
@@ -1301,6 +1359,17 @@
           </div>
         </section>
 
+        <section id="tga-hints-card" class="card hidden">
+          <div class="card-header">
+            <div>
+              <h2>3b. Olası Termal Geçiş / Madde İpuçları</h2>
+              <p class="meta-line" id="tga-hints-disclaimer">Standart polimer, hidrat ve tuz bozunma aralıklarına dayalı ön ipuçlarıdır (doğrulanmalıdır).</p>
+            </div>
+            <span id="tga-hints-count-badge" class="badge-muted">Referans Tablosu</span>
+          </div>
+          <div id="tga-hints-body" class="hints-list"></div>
+        </section>
+
         <div class="two-col-grid">
           <section class="card">
             <div class="card-header">
@@ -1331,25 +1400,34 @@
 
     <!-- ===================== MODÜL 5: HPLC / GC KROMATOGRAFİ ===================== -->
     <section id="module-chromatography" class="module-panel hidden">
+      <nav class="mode-tabs module-subtabs no-print" role="tablist" aria-label="Kromatografi Analiz Modu">
+        <button id="chrom-subtab-single" type="button" class="tab-btn active" data-mod="chromatography" data-subtab="single" role="tab" aria-selected="true">
+          Tekli Kromatogram
+        </button>
+        <button id="chrom-subtab-batch" type="button" class="tab-btn" data-mod="chromatography" data-subtab="batch" role="tab" aria-selected="false">
+          Çoklu Kromatogram &amp; Pik Takibi (2–15 Dosya)
+        </button>
+      </nav>
+
       <section class="card upload-card">
         <div class="card-header">
           <div>
-            <h2>1. HPLC / GC Kromatogramı Yükle (1–15 Dosya)</h2>
-            <p class="meta-line">Otomatik taban çizgisi, trapez pik alanı entegrasyonu (% Alan), teorik plaka (N), ayırma gücü (Rs) ve çoklu enjeksiyon alanı takibi.</p>
+            <h2 id="chrom-upload-title">1. Tekli HPLC / GC Kromatogramı Yükle</h2>
+            <p id="chrom-upload-sub" class="meta-line">Otomatik taban çizgisi, trapez pik alanı entegrasyonu (% Alan), teorik plaka (N) ve ayırma gücü (Rs).</p>
           </div>
           <span class="badge-muted">Desteklenen: .txt, .csv, .tsv, .asc, .xlsx, .xls</span>
         </div>
 
-        <div id="chrom-drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Kromatogram dosyası yükle (1–15 dosya)">
-          <input id="chrom-file-input" type="file" multiple accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx" hidden />
+        <div id="chrom-drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Kromatogram dosyası yükle">
+          <input id="chrom-file-input" type="file" accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx" hidden />
           <div id="chrom-drop-empty" class="drop-empty-state">
             <div class="drop-svg-wrap" aria-hidden="true">
               <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M6 38h10l3-24 3 24h7l4-16 3 16h6" />
               </svg>
             </div>
-            <p class="drop-title">Kromatogram verilerinizi (Rt vs Sinyal) buraya sürükleyin veya seçin (1–15 Dosya)</p>
-            <p class="drop-hint">Çoklu yüklemede ortak alıkonma sürelerindeki (±0.2 dk) pik alanı değişimleri otomatik izlenir.</p>
+            <p id="chrom-drop-title" class="drop-title">Kromatogram verinizi (Rt vs Sinyal) buraya sürükleyin veya seçin (1 Dosya)</p>
+            <p id="chrom-drop-hint" class="drop-hint">Çoklu dosya (2–15 enjeksiyon) bırakırsanız otomatik Çoklu Kromatogram &amp; Pik Takibine aktarılır.</p>
           </div>
           <div id="chrom-file-card" class="file-preview-card hidden">
             <div class="file-ext-pill" id="chrom-file-ext">CSV</div>
@@ -1357,10 +1435,11 @@
               <div class="file-preview-name" id="chrom-file-name">hplc.csv</div>
               <div class="file-preview-sub" id="chrom-file-sub">Hazır</div>
             </div>
-            <span class="file-change-pill">Dosyaları Değiştir</span>
+            <span class="file-change-pill">Dosya Seç</span>
           </div>
         </div>
 
+        <div id="chrom-redirect-notice" class="alert alert-info hidden"></div>
         <div id="chrom-batch-chips" class="file-chips hidden"></div>
         <div id="chrom-batch-sheets-wrap" class="compare-sheets-wrap hidden"></div>
         <div id="chrom-sheet-wrap" class="sheet-picker-bar hidden">

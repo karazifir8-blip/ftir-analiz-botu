@@ -39,7 +39,7 @@ def test_health_endpoint() -> None:
     assert data["status"] == "ok"
     assert data["max_upload_mb"] == 5
     assert data["ai_rate_limit_per_min"] == 15
-    assert data["n_reference_spectra"] == 3578
+    assert data["n_reference_spectra"] == 3628
     assert data["n_inorganic_5class_spectra"] == 1252
     assert set(data["superclass_classes"]) == {
         "Inorganic",
@@ -50,7 +50,7 @@ def test_health_endpoint() -> None:
     assert data["source_counts"]["INFRA-ART"] == 1037
     assert data["source_counts"]["SWGDRUG"] == 827
     assert data["source_counts"]["RRUFF"] == 661
-    assert data["source_counts"]["OPEN_SPECY"] == 419
+    assert data["source_counts"]["OPEN_SPECY"] == 469
     assert data["source_counts"]["MNHN"] == 347
     assert data["source_counts"]["NIST_IR"] == 234
     assert data["source_counts"]["FLOPP"] == 34
