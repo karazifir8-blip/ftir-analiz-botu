@@ -526,18 +526,7 @@ modulePills.forEach((pill) => {
 });
 
 tabButtons.forEach((btn) => {
-  btn.addEventListener("click", () => {
-    activeTab = btn.dataset.tab;
-    tabButtons.forEach((b) => {
-      const on = b === btn;
-      b.classList.toggle("active", on);
-      b.setAttribute("aria-selected", on ? "true" : "false");
-    });
-    singlePane?.classList.toggle("hidden", activeTab !== "single");
-    comparePane?.classList.toggle("hidden", activeTab !== "compare");
-    batchPane?.classList.toggle("hidden", activeTab !== "batch");
-    refreshChatVisibility();
-  });
+  btn.addEventListener("click", () => switchFtirSubTab(btn.dataset.tab));
 });
 
 audienceSelect.addEventListener("change", () => {
@@ -547,7 +536,33 @@ compareAudienceSelect.addEventListener("change", () => {
   audienceSelect.value = compareAudienceSelect.value;
 });
 
+function switchFtirSubTab(targetTab) {
+  activeTab = targetTab;
+  tabButtons.forEach((b) => {
+    const on = b.dataset.tab === targetTab;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  singlePane?.classList.toggle("hidden", activeTab !== "single");
+  comparePane?.classList.toggle("hidden", activeTab !== "compare");
+  batchPane?.classList.toggle("hidden", activeTab !== "batch");
+  refreshChatVisibility();
+}
+
 /* ------------------ Single FTIR Mode ------------------ */
+function handleSingleOrBatchFtirSelection(fileList) {
+  const arr = window.LabPlotStudio
+    ? window.LabPlotStudio.naturalSortFiles(fileList)
+    : Array.from(fileList || []);
+  if (!arr.length) return;
+  if (arr.length >= 2) {
+    setCompareFiles(arr);
+    switchFtirSubTab("compare");
+    return;
+  }
+  setSelectedFile(arr[0]);
+}
+
 function setSelectedFile(file) {
   selectedFile = file;
   const extMatch = (file.name || "").match(/\.([^.]+)$/);
@@ -570,7 +585,7 @@ dropZone.addEventListener("keydown", (e) => {
   }
 });
 fileInput.addEventListener("change", () => {
-  if (fileInput.files && fileInput.files[0]) setSelectedFile(fileInput.files[0]);
+  if (fileInput.files && fileInput.files.length > 0) handleSingleOrBatchFtirSelection(fileInput.files);
 });
 dropZone.addEventListener("dragover", (e) => {
   e.preventDefault();
@@ -580,7 +595,7 @@ dropZone.addEventListener("dragleave", () => dropZone.classList.remove("drag-ove
 dropZone.addEventListener("drop", (e) => {
   e.preventDefault();
   dropZone.classList.remove("drag-over");
-  if (e.dataTransfer.files && e.dataTransfer.files[0]) setSelectedFile(e.dataTransfer.files[0]);
+  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) handleSingleOrBatchFtirSelection(e.dataTransfer.files);
 });
 
 document.querySelectorAll(".toggle-btn[data-view]").forEach((btn) => {
@@ -828,58 +843,184 @@ function buildNonOverlappingPeakTraces(peaks, peakYField, markerTextPos, theme) 
   ];
 }
 
+let ftirSingleStudio = null;
+let ftirCompareStudio = null;
+let ftirSingleOfflineSession = false;
+
+function getFtirSingleStudio() {
+  if (ftirSingleStudio || !window.LabPlotStudio) return ftirSingleStudio;
+  ftirSingleStudio = window.LabPlotStudio.createStudio({
+    mountId: "ftir-single-studio-mount",
+    moduleKey: "ftir_single",
+    acceptAttr: ".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx,.spa,.0,.1,.2,.opus",
+    defaultXTitle: "Dalga Sayısı (cm⁻¹)",
+    defaultYTitle: "ALS Düzeltilmiş Absorbans",
+    defaultReverseX: true,
+    defaultInvertY: false,
+    getActiveViewKey: () => currentView,
+    onRenderRequest: () => {
+      if (lastResult || ftirSingleOfflineSession) renderSpectrumPlot(lastResult);
+    },
+    onAddFiles: async (pickedFiles) => {
+      const merged = [selectedFile, ...pickedFiles].filter(Boolean);
+      if (merged.length >= 2) {
+        setCompareFiles(merged);
+        switchFtirSubTab("compare");
+        await runComparison(false);
+      }
+    },
+    onLoadSession: () => {
+      ftirSingleOfflineSession = true;
+      lastResult = null;
+      resultsSection?.classList.remove("hidden");
+      document.getElementById("file-meta-summary").textContent = "Kayıtlı grafik oturumundan geri yüklendi";
+      renderSpectrumPlot(null);
+    },
+  });
+  return ftirSingleStudio;
+}
+
+function getFtirCompareStudio() {
+  if (ftirCompareStudio || !window.LabPlotStudio) return ftirCompareStudio;
+  ftirCompareStudio = window.LabPlotStudio.createStudio({
+    mountId: "ftir-compare-studio-mount",
+    moduleKey: "ftir_compare",
+    acceptAttr: ".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx,.spa,.0,.1,.2,.opus",
+    defaultXTitle: "Dalga Sayısı (cm⁻¹)",
+    defaultYTitle: "ALS Düzeltilmiş Absorbans",
+    defaultReverseX: true,
+    defaultInvertY: false,
+    getActiveViewKey: () => currentCompareView,
+    onRenderRequest: () => {
+      const st = ftirCompareStudio.getStyle();
+      if (currentCompareLayout !== "difference") {
+        currentCompareLayout = st.stacked ? "stacked" : "overlay";
+        document.querySelectorAll(".compare-layout-btn").forEach((b) => {
+          b.classList.toggle("active", b.dataset.clayout === currentCompareLayout);
+        });
+      }
+      renderComparePlot(lastCompareResult);
+    },
+    onAddFiles: async (pickedFiles) => {
+      const merged = [...compareFiles, ...pickedFiles];
+      setCompareFiles(merged);
+      if (compareFiles.length >= 2) {
+        await runComparison(true);
+      }
+    },
+    onLoadSession: () => {
+      compareResultsSection?.classList.remove("hidden");
+      document.getElementById("compare-meta-summary").textContent = "Kayıtlı çoklu grafik oturumundan geri yüklendi";
+      renderComparePlot(null);
+    },
+  });
+  return ftirCompareStudio;
+}
+
 function renderSpectrumPlot(data) {
   if (!window.LabPlot) return;
   const pal = window.LabPlot.getPalette(ftirPubMode);
+  const studio = getFtirSingleStudio();
+
+  if (!data && ftirSingleOfflineSession && studio) {
+    const built = studio.buildPlotlyTracesAndLayoutOpts(currentView, {
+      defaultXTitle: "Dalga Sayısı (cm⁻¹)",
+      defaultYTitle: "ALS Düzeltilmiş Absorbans",
+      invertY: ftirInvertY,
+      showGrid: ftirShowGrid,
+      pubMode: ftirPubMode,
+    });
+    window.LabPlot.render("spectrum-plot", built.traces, built.layoutOpts);
+    return;
+  }
+  if (!data) return;
+
   let wn = data.spectrum.wavenumbers_cm1;
-  let yVals = data.spectrum.als_corrected;
   let yTitle = "ALS Düzeltilmiş Absorbans";
-  let traceName = "ALS Düzeltilmiş";
   let peakYField = "intensity_als";
   let defaultPos = "top center";
 
   if (currentView === "raw") {
-    yVals = data.spectrum.raw_absorbance;
     yTitle = "Ham Absorbans";
-    traceName = "Ham Absorbans";
     peakYField = "intensity_raw";
   } else if (currentView === "transmittance") {
-    yVals = data.spectrum.raw_transmittance_pct || data.spectrum.raw_absorbance;
     yTitle = "Ham Geçirgenlik (%T)";
-    traceName = "Ham %T (Aşağı Yönlü)";
     peakYField = "intensity_transmittance_pct";
     defaultPos = "bottom center";
   } else if (currentView === "snv") {
     wn = data.spectrum.grid_wavenumbers_cm1 || wn;
-    yVals = data.spectrum.als_snv;
     yTitle = "ALS + SNV (Normalize)";
-    traceName = "ALS + SNV (Izgara)";
     peakYField = null;
   } else if (currentView === "second_derivative") {
-    yVals = data.spectrum.second_derivative || data.spectrum.als_corrected;
     yTitle = "2. Türev (d²A / dν̃²)";
-    traceName = "Savitzky-Golay 2. Türev";
     peakYField = null;
   }
 
-  // Smartly flip peak label orientation whenever user activates Baş Aşağı (Y Ters)
-  const markerTextPos = ftirInvertY
+  const effectiveInvertY = ftirInvertY || Boolean(studio?.getStyle()?.invertY);
+  const markerTextPos = effectiveInvertY
     ? defaultPos === "top center"
       ? "bottom center"
       : "top center"
     : defaultPos;
 
-  const traces = [
-    {
+  const { shapes, annotations } = buildIrRegionDecorations(wn, showIrRegionsSingle, pal);
+  const minWn = Math.min(...wn);
+  const maxWn = Math.max(...wn);
+
+  let xRange = null;
+  if (selectedPeakWn !== null) {
+    xRange = [Math.min(maxWn, selectedPeakWn + 200), Math.max(minWn, selectedPeakWn - 200)];
+  } else if (currentZoom === "functional") {
+    xRange = [Math.min(4000, maxWn), 1500];
+  } else if (currentZoom === "fingerprint") {
+    xRange = [1500, minWn];
+  }
+
+  let traces = [];
+  let layoutOpts = {
+    xTitle: "Dalga Sayısı (cm⁻¹)",
+    yTitle,
+    reverseX: true,
+    xRange,
+    invertY: effectiveInvertY,
+    showGrid: ftirShowGrid,
+    pubMode: ftirPubMode,
+    topMargin: showIrRegionsSingle ? 40 : 28,
+    shapes,
+    annotations,
+  };
+
+  if (studio && studio.getSeries().length) {
+    const built = studio.buildPlotlyTracesAndLayoutOpts(currentView, {
+      defaultXTitle: "Dalga Sayısı (cm⁻¹)",
+      defaultYTitle: yTitle,
+      xRange,
+      invertY: effectiveInvertY,
+      showGrid: ftirShowGrid,
+      pubMode: ftirPubMode,
+      topMargin: showIrRegionsSingle ? 40 : 28,
+      shapes,
+      annotations,
+    });
+    traces = built.traces;
+    layoutOpts = built.layoutOpts;
+  } else {
+    let yVals = data.spectrum.als_corrected;
+    if (currentView === "raw") yVals = data.spectrum.raw_absorbance;
+    else if (currentView === "transmittance") yVals = data.spectrum.raw_transmittance_pct || data.spectrum.raw_absorbance;
+    else if (currentView === "snv") yVals = data.spectrum.als_snv;
+    else if (currentView === "second_derivative") yVals = data.spectrum.second_derivative || data.spectrum.als_corrected;
+    traces.push({
       x: wn,
       y: yVals,
       type: "scatter",
       mode: "lines",
-      name: traceName,
+      name: yTitle,
       line: { color: pal.primaryLine, width: ftirPubMode ? 2.3 : 2.1 },
-    },
-    ...buildNonOverlappingPeakTraces(data.peaks, peakYField, markerTextPos, pal),
-  ];
+    });
+  }
+
+  traces.push(...buildNonOverlappingPeakTraces(data.peaks, peakYField, markerTextPos, pal));
 
   if (
     ftirShowBaseline &&
@@ -928,31 +1069,7 @@ function renderSpectrumPlot(data) {
     });
   }
 
-  const { shapes, annotations } = buildIrRegionDecorations(wn, showIrRegionsSingle, pal);
-  const minWn = Math.min(...wn);
-  const maxWn = Math.max(...wn);
-
-  let xRange = null;
-  if (selectedPeakWn !== null) {
-    xRange = [Math.min(maxWn, selectedPeakWn + 200), Math.max(minWn, selectedPeakWn - 200)];
-  } else if (currentZoom === "functional") {
-    xRange = [Math.min(4000, maxWn), 1500];
-  } else if (currentZoom === "fingerprint") {
-    xRange = [1500, minWn];
-  }
-
-  window.LabPlot.render("spectrum-plot", traces, {
-    xTitle: "Dalga Sayısı (cm⁻¹)",
-    yTitle,
-    reverseX: true,
-    xRange,
-    invertY: ftirInvertY,
-    showGrid: ftirShowGrid,
-    pubMode: ftirPubMode,
-    topMargin: showIrRegionsSingle ? 40 : 28,
-    shapes,
-    annotations,
-  });
+  window.LabPlot.render("spectrum-plot", traces, layoutOpts);
 
   if (ftirCoordBadge) ftirCoordBadge.textContent = "X: — cm⁻¹  |  Y: —";
   window.LabPlot.attachCoordReadout("spectrum-plot", ftirCoordBadge, "cm⁻¹");
@@ -1365,6 +1482,26 @@ function renderResults(data) {
     covBanner.classList.add("hidden");
   }
 
+  ftirSingleOfflineSession = false;
+  const sStudio = getFtirSingleStudio();
+  if (sStudio) {
+    const sp = data.spectrum;
+    sStudio.setSeries(
+      [
+        {
+          filename: info.filename,
+          dataByView: {
+            als: { x: sp.wavenumbers_cm1, y: sp.als_corrected },
+            raw: { x: sp.wavenumbers_cm1, y: sp.raw_absorbance },
+            transmittance: { x: sp.wavenumbers_cm1, y: sp.raw_transmittance_pct || sp.raw_absorbance },
+            snv: { x: sp.grid_wavenumbers_cm1 || sp.wavenumbers_cm1, y: sp.als_snv },
+            second_derivative: { x: sp.wavenumbers_cm1, y: sp.second_derivative || sp.als_corrected },
+          },
+        },
+      ],
+      false
+    );
+  }
   renderSpectrumPlot(data);
 
   const conflictBanner = document.getElementById("class-conflict-banner");
@@ -1503,7 +1640,9 @@ compareSheetsWrap?.addEventListener("change", (e) => {
 });
 
 function setCompareFiles(fileList) {
-  compareFiles = Array.from(fileList || []).slice(0, 3);
+  compareFiles = window.LabPlotStudio
+    ? window.LabPlotStudio.naturalSortFiles(fileList).slice(0, 15)
+    : Array.from(fileList || []).slice(0, 15);
   compareErrorBanner.classList.add("hidden");
   window.LabWorkbench?.clearSubtractCache?.();
   if (subtractControlsBar) subtractControlsBar.classList.add("hidden");
@@ -1512,7 +1651,7 @@ function setCompareFiles(fileList) {
     compareFileChips.classList.add("hidden");
     compareFileChips.innerHTML = "";
     compareSheetsWrap?.classList.add("hidden");
-    compareSelectedLabel.textContent = "Henüz dosya seçilmedi (2 veya 3 dosya seçin).";
+    compareSelectedLabel.textContent = "Henüz dosya seçilmedi (2 ila 15 dosya seçin).";
     compareBtn.disabled = true;
     return;
   }
@@ -1527,7 +1666,7 @@ function setCompareFiles(fileList) {
     compareSelectedLabel.textContent = "Karşılaştırma için en az 2 dosya seçilmelidir (şu an 1 seçili).";
     compareBtn.disabled = true;
   } else {
-    compareSelectedLabel.textContent = `${compareFiles.length} dosya seçildi (hedef/karışım: ${compareFiles[compareFiles.length - 1].name}).`;
+    compareSelectedLabel.textContent = `${compareFiles.length} dosya seçildi (doğal sıra • hedef: ${compareFiles[compareFiles.length - 1].name}).`;
     compareBtn.disabled = false;
   }
 }
@@ -1611,8 +1750,8 @@ comparePubBtn?.addEventListener("click", () => {
 comparePlotPngBtn?.addEventListener("click", () => window.LabPlot?.downloadImage("compare-plot", "png", "ftir_coklu_karsilastirma"));
 comparePlotSvgBtn?.addEventListener("click", () => window.LabPlot?.downloadImage("compare-plot", "svg", "ftir_coklu_vektorel"));
 
-async function runComparison() {
-  if (compareFiles.length < 2 || compareFiles.length > 3) return;
+async function runComparison(preserveStyles = false) {
+  if (compareFiles.length < 2 || compareFiles.length > 15) return;
 
   compareErrorBanner.classList.add("hidden");
   const stepperTimers = startStepper(compareLoadingBanner);
@@ -1638,6 +1777,22 @@ async function runComparison() {
     currentCompareZoom = "full";
     updateZoomButtonStates(".compare-zoom-btn", "czoom", "full");
     chatHistoryByKey.ftir_compare = [];
+    const cStudio = getFtirCompareStudio();
+    if (cStudio) {
+      const wn = payload.wavenumbers_cm1;
+      cStudio.setSeries(
+        payload.spectra.map((s) => ({
+          filename: s.filename,
+          dataByView: {
+            als_corrected: { x: wn, y: s.als_corrected },
+            raw_absorbance: { x: wn, y: s.raw_absorbance },
+            raw_transmittance_pct: { x: wn, y: s.raw_transmittance_pct || s.raw_absorbance },
+            als_l2: { x: wn, y: s.als_l2 },
+          },
+        })),
+        Boolean(preserveStyles)
+      );
+    }
     renderCompareResults(payload);
     refreshChatVisibility();
   } catch (err) {
@@ -1649,7 +1804,7 @@ async function runComparison() {
   }
 }
 
-compareBtn.addEventListener("click", runComparison);
+compareBtn.addEventListener("click", () => runComparison(false));
 
 let subtractFetchInFlight = false;
 if (subtractKSlider) {
@@ -1699,6 +1854,7 @@ if (subtractAutoBtn) {
 
 function renderComparePlot(data) {
   if (!window.LabPlot) return;
+  const cStudio = getFtirCompareStudio();
   if (subtractControlsBar) {
     subtractControlsBar.classList.toggle("hidden", !(currentCompareLayout === "difference" && compareFiles.length >= 2));
   }
@@ -1706,15 +1862,46 @@ function renderComparePlot(data) {
     window.LabWorkbench.renderLocalScaledSubtract(Number(subtractKSlider?.value || 1));
     return;
   }
-  const pal = window.LabPlot.getPalette(comparePubMode);
-  const wn = data.wavenumbers_cm1;
+
   let yTitle = "ALS Düzeltilmiş Absorbans";
   if (currentCompareView === "raw_absorbance") yTitle = "Ham Absorbans";
   if (currentCompareView === "raw_transmittance_pct") yTitle = "Ham Geçirgenlik (%T)";
   if (currentCompareView === "als_l2") yTitle = "ALS + L2 Normalize Şiddet";
 
+  const pal = window.LabPlot.getPalette(comparePubMode);
+  const wn = data?.wavenumbers_cm1 || cStudio?.getSeries()?.[0]?.dataByView?.[currentCompareView]?.x || [];
+  if (!wn.length) return;
+
+  const { shapes, annotations } = buildIrRegionDecorations(wn, showIrRegionsCompare, pal);
+  const minWn = Math.min(...wn);
+  const maxWn = Math.max(...wn);
+  let xRange = null;
+  if (currentCompareZoom === "functional") xRange = [Math.min(4000, maxWn), 1500];
+  if (currentCompareZoom === "fingerprint") xRange = [1500, minWn];
+
+  if (currentCompareLayout !== "difference" && cStudio && cStudio.getSeries().length) {
+    const stStyle = cStudio.getStyle();
+    stStyle.stacked = currentCompareLayout === "stacked";
+    cStudio.syncInputsFromStyle();
+    const built = cStudio.buildPlotlyTracesAndLayoutOpts(currentCompareView, {
+      defaultXTitle: "Dalga Sayısı (cm⁻¹)",
+      defaultYTitle: yTitle,
+      xRange,
+      invertY: compareInvertY || Boolean(stStyle.invertY),
+      showGrid: compareShowGrid,
+      pubMode: comparePubMode,
+      topMargin: showIrRegionsCompare ? 40 : 28,
+      shapes,
+      annotations,
+    });
+    window.LabPlot.render("compare-plot", built.traces, built.layoutOpts);
+    if (compareCoordBadge) compareCoordBadge.textContent = "X: — cm⁻¹  |  Y: —";
+    window.LabPlot.attachCoordReadout("compare-plot", compareCoordBadge, "cm⁻¹");
+    return;
+  }
+
   let traces = [];
-  if (currentCompareLayout === "difference") {
+  if (currentCompareLayout === "difference" && data?.spectra?.length >= 2) {
     const s1 = data.spectra[0];
     const s2 = data.spectra[1];
     const arr1 = s1[currentCompareView] || s1.als_corrected;
@@ -1745,45 +1932,7 @@ function renderComparePlot(data) {
         line: { color: "#dc2626", width: 1.9 },
       },
     ];
-  } else if (currentCompareLayout === "stacked") {
-    const globalSpan = Math.max(
-      ...data.spectra.map((spec) => {
-        const vals = spec[currentCompareView] || spec.als_corrected;
-        return Math.max(...vals) - Math.min(...vals);
-      }),
-      1e-3
-    );
-    const stepOffset = globalSpan * 1.12;
-    yTitle = `${yTitle} (Yığılmış Ofset)`;
-    traces = data.spectra.map((spec, idx) => {
-      const vals = spec[currentCompareView] || spec.als_corrected;
-      const offset = idx * stepOffset;
-      return {
-        x: wn,
-        y: vals.map((v) => Number(v) + offset),
-        type: "scatter",
-        mode: "lines",
-        name: `${idx + 1}. ${spec.filename}`,
-        line: { color: pal.seriesColors[idx % pal.seriesColors.length], width: comparePubMode ? 2.3 : 2.1 },
-      };
-    });
-  } else {
-    traces = data.spectra.map((spec, idx) => ({
-      x: wn,
-      y: spec[currentCompareView] || spec.als_corrected,
-      type: "scatter",
-      mode: "lines",
-      name: `${idx + 1}. ${spec.filename}`,
-      line: { color: pal.seriesColors[idx % pal.seriesColors.length], width: comparePubMode ? 2.3 : 2.1 },
-    }));
   }
-
-  const { shapes, annotations } = buildIrRegionDecorations(wn, showIrRegionsCompare, pal);
-  const minWn = Math.min(...wn);
-  const maxWn = Math.max(...wn);
-  let xRange = null;
-  if (currentCompareZoom === "functional") xRange = [Math.min(4000, maxWn), 1500];
-  if (currentCompareZoom === "fingerprint") xRange = [1500, minWn];
 
   window.LabPlot.render("compare-plot", traces, {
     xTitle: "Dalga Sayısı (cm⁻¹)",
@@ -1971,6 +2120,12 @@ function buildCompactChatContext() {
   if (!res) return null;
   const copy = { ...res };
   delete copy.spectrum;
+  if (Array.isArray(copy.series)) {
+    copy.series = copy.series.map((s) => {
+      const { spectrum, ...rest } = s;
+      return rest;
+    });
+  }
   return copy;
 }
 
@@ -2043,7 +2198,8 @@ function refreshChatVisibility() {
   } else if (activeModule === "ftir") {
     chatContextBadge.textContent = `Bağlam: FTIR — ${activeRes.file_info.filename} (${activeRes.peaks.length} pik)`;
   } else {
-    chatContextBadge.textContent = `Bağlam: ${activeModule.toUpperCase()} — ${activeRes.file_info.filename}`;
+    const labelPart = activeRes.file_info?.filename || `${activeRes.n_series || activeRes.series?.length || 0} Seri`;
+    chatContextBadge.textContent = `Bağlam: ${activeModule.toUpperCase()} — ${labelPart}`;
   }
   renderChatMessages();
 }

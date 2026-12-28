@@ -55,6 +55,15 @@
         ]
       },
       {
+        "source": "/plot_studio.js",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, must-revalidate"
+          }
+        ]
+      },
+      {
         "source": "/analytical.js",
         "headers": [
           {

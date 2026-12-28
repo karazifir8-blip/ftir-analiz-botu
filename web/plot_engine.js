@@ -47,10 +47,13 @@
 
   function buildLayout(opts) {
     const {
+      title = "",
       xTitle = "X",
       yTitle = "Y",
+      fontSize = null,
       reverseX = false,
       xRange = null,
+      yRange = null,
       invertY = false,
       showGrid = true,
       pubMode = false,
@@ -58,14 +61,18 @@
       shapes = [],
       annotations = [],
       showLegend = true,
+      legendPos = "outside-top",
       extraYAxis = null,
     } = opts || {};
 
     const pal = getPalette(pubMode);
     const gridOn = pubMode ? false : Boolean(showGrid);
+    const baseFont = Number(fontSize) > 0 ? Number(fontSize) : pubMode ? 13 : 12;
+    const axisFont = baseFont + 1;
+    const effectiveTop = Math.max(topMargin, title ? 50 : 28) + (legendPos === "outside-top" && showLegend ? 16 : 0);
 
     const xaxis = {
-      title: { text: xTitle, font: { size: pubMode ? 14 : 13, color: pal.fontColor } },
+      title: { text: xTitle, font: { size: axisFont, color: pal.fontColor } },
       showline: true,
       linewidth: 1.6,
       linecolor: pal.axisColor,
@@ -96,7 +103,7 @@
     }
 
     const yaxis = {
-      title: { text: yTitle, font: { size: pubMode ? 14 : 13, color: pal.fontColor } },
+      title: { text: yTitle, font: { size: axisFont, color: pal.fontColor } },
       showline: true,
       linewidth: 1.6,
       linecolor: pal.axisColor,
@@ -109,7 +116,6 @@
       showgrid: gridOn,
       gridcolor: pal.gridColor,
       zeroline: false,
-      autorange: invertY ? "reversed" : true,
       showspikes: true,
       spikemode: "across",
       spikesnap: "cursor",
@@ -118,27 +124,57 @@
       spikecolor: pal.spikeColor,
     };
 
+    if (yRange && Array.isArray(yRange) && yRange.length === 2) {
+      yaxis.autorange = false;
+      yaxis.range = invertY ? [yRange[1], yRange[0]] : [yRange[0], yRange[1]];
+    } else {
+      yaxis.autorange = invertY ? "reversed" : true;
+    }
+
+    let legendCfg = { orientation: "h", y: 1.09, x: 0 };
+    if (legendPos === "inside-tr") {
+      legendCfg = {
+        orientation: "v",
+        x: 0.98,
+        y: 0.98,
+        xanchor: "right",
+        yanchor: "top",
+        bgcolor: pubMode ? "rgba(255,255,255,0.88)" : isDarkTheme() ? "rgba(15,23,42,0.82)" : "rgba(255,255,255,0.85)",
+        bordercolor: pal.axisColor,
+        borderwidth: 1,
+      };
+    }
+
     const layout = {
-      margin: { t: topMargin, r: extraYAxis ? 68 : 22, b: 58, l: 68 },
+      margin: { t: effectiveTop, r: extraYAxis ? 68 : 24, b: 58, l: 70 },
       font: {
         color: pal.fontColor,
         family: pubMode ? "Arial, Helvetica, sans-serif" : "Inter, sans-serif",
-        size: pubMode ? 13 : 12,
+        size: baseFont,
       },
       xaxis,
       yaxis,
       shapes: shapes || [],
       annotations: annotations || [],
-      showlegend: Boolean(showLegend),
-      legend: { orientation: "h", y: 1.09, x: 0 },
+      showlegend: Boolean(showLegend) && legendPos !== "hidden",
+      legend: legendCfg,
       hovermode: "closest",
       paper_bgcolor: pal.paperBg,
       plot_bgcolor: pal.plotBg,
     };
 
+    if (title) {
+      layout.title = {
+        text: title,
+        font: { size: axisFont + 2, color: pal.fontColor },
+        x: 0.5,
+        y: 0.98,
+      };
+    }
+
     if (extraYAxis) {
       layout.yaxis2 = {
-        title: { text: extraYAxis.title || "", font: { size: pubMode ? 13 : 12, color: extraYAxis.color || pal.secondaryLine } },
+        title: { text: extraYAxis.title || "", font: { size: baseFont + 1, color: extraYAxis.color || pal.secondaryLine } },
         overlaying: "y",
         side: "right",
         showline: true,

@@ -442,12 +442,20 @@ def test_compare_two_in_memory_files_and_validation_errors(monkeypatch: pytest.M
     )
     assert one_resp.status_code == 400
 
-    # Validation: 4 files -> 400
+    # Validation: 4 files -> 200 (v5 supports 2–15), 16 files -> 400
     four_resp = client.post(
         "/compare",
         files=[("files", (f"f{i}.csv", csv_a, "text/csv")) for i in range(4)],
+        data={"use_ai": "false"},
     )
-    assert four_resp.status_code == 400
+    assert four_resp.status_code == 200
+
+    sixteen_resp = client.post(
+        "/compare",
+        files=[("files", (f"f{i}.csv", csv_a, "text/csv")) for i in range(16)],
+        data={"use_ai": "false"},
+    )
+    assert sixteen_resp.status_code == 400
 
     # Validation: binary .jws rejected inside /compare -> 400
     jws_resp = client.post(

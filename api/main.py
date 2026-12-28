@@ -21,9 +21,13 @@ from pydantic import BaseModel, Field
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 from src.analytical_modules import (
+    analyze_chromatography_batch_bytes,
     analyze_chromatography_bytes,
+    analyze_tga_batch_bytes,
     analyze_tga_bytes,
+    analyze_uvvis_batch_bytes,
     analyze_uvvis_bytes,
+    analyze_xrd_batch_bytes,
     analyze_xrd_bytes,
 )
 from src.ftir_advanced import (
@@ -41,7 +45,7 @@ from src.inference import (
 
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
-MAX_BATCH_TOTAL_BYTES = 15 * 1024 * 1024  # 15 MB batch cap
+MAX_BATCH_TOTAL_BYTES = 20 * 1024 * 1024  # 20 MB multi-series cap
 GEMINI_RATE_LIMIT_PER_MIN = 15
 GEMINI_RATE_WINDOW_SEC = 60.0
 GEMINI_TIMEOUT_SECONDS = 25.0
@@ -98,10 +102,13 @@ RAW_ARRAY_KEYS = {
     "second_derivative",
     "wavelengths_nm",
     "absorbance",
+    "als_corrected_absorbance",
     "transmittance_pct",
     "tauc_hv_ev",
     "tauc_direct_y",
     "tauc_indirect_y",
+    "fit_x",
+    "fit_y",
     "two_theta_deg",
     "intensity_raw",
     "intensity_corrected",
@@ -201,7 +208,7 @@ GEMINI_ANALYZE_SYSTEM_PROMPT = (
 
 GEMINI_COMPARE_SYSTEM_PROMPT = (
     "Sen kıdemli bir FTIR spektroskopisi, malzeme karakterizasyonu ve farmasötik geçimlilik uzmanısın. "
-    "Sana 2 veya 3 spektrumun karşılaştırma özeti verilecek: her numunenin ana pikleri ve ML özeti, "
+    "Sana 2 ila 15 spektrumun karşılaştırma özeti verilecek: her numunenin ana pikleri ve ML özeti, "
     "ikili kosinüs benzerlik matrisi, eşleşen pik kaymaları (Δν̃ cm⁻¹), kaybolan pikler ve yeni oluşan bantlar.\n\n"
     "GÖREV: Şu temel soruyu doğrudan ve bütüncül yanıtlayan yapılandırılmış Türkçe analiz üret:\n"
     "'Karışım veya kompozit oluşmuş mu? İlaç–yardımcı madde geçimliliği veya "
@@ -235,11 +242,11 @@ GEMINI_CHAT_SYSTEM_PROMPT = (
 )
 
 GEMINI_ANALYTICAL_SYSTEM_PROMPT = (
-    "Sen kıdemli bir enstrümantal analiz ve malzeme karakterizasyonu uzmanısın. Sana UV-Vis (Tauc bant aralığı), "
-    "XRD (Bragg d-aralığı, Debye–Scherrer kristalit boyutu ve aday kristal faz eşleşmeleri), TGA/DSC (termal "
-    "bozunma/faz geçişi), HPLC/GC (pik alanı %, teorik plaka N, ayırma gücü R_s) veya Toplu FTIR PCA (skorlar, "
-    "açıklanan varyans %, SNR kalitesi ve aykırı numuneler) modülünün hesapladığı doğrulanmış özet bulgular "
-    "verilecektir.\n\n"
+    "Sen kıdemli bir enstrümantal analiz ve malzeme karakterizasyonu uzmanısın. Sana tekli veya çoklu (1–15 seri) "
+    "UV-Vis (Tauc bant aralığı, C/C₀ bozunma kinetiği k, t₁/₂, Beer–Lambert kalibrasyonu), XRD (Bragg d-aralığı, "
+    "Debye–Scherrer kristalit boyutu, kristallik indeksi ve aday kristal faz eşleşmeleri), TGA/DSC (termal "
+    "bozunma basamakları, T₅%, T₅₀%, kalıntı % ve faz geçişi), HPLC/GC (pik alanı %, teorik plaka N, ayırma gücü "
+    "R_s ve çoklu seri alıkonma takibi) veya Toplu FTIR PCA özet bulguları verilecektir.\n\n"
     "GÖREV: Bu sayısal kanıtları kullanıcının numune notu ve hedef okuyucu seviyesiyle birleştirip mutlaka "
     "aşağıdaki 4 numaralı Markdown başlığını eksiksiz kullanarak Türkçe bilimsel yorum yaz:\n"
     "### 1. Genel Değerlendirme (Bu Veri Ne Söylüyor?)\n"
@@ -783,30 +790,14 @@ def create_app() -> FastAPI:
         sheet_names: str = Form(""),
     ) -> dict[str, Any]:
         normalized_mode = _normalize_audience_mode(audience_mode)
-        if not (2 <= len(files) <= 3):
+        if not (2 <= len(files) <= 15):
             raise HTTPException(
                 status_code=400,
-                detail="Çoklu karşılaştırma için lütfen 2 veya 3 adet spektrum dosyası yükleyin.",
+                detail="Çoklu karşılaştırma için lütfen 2 ile 15 arası spektrum dosyası yükleyin.",
             )
 
-        parsed_sheets: list[str | None] | None = None
-        if sheet_names.strip():
-            try:
-                loaded_s = json.loads(sheet_names)
-                if isinstance(loaded_s, list):
-                    parsed_sheets = [(str(s).strip() or None) if s is not None else None for s in loaded_s]
-            except json.JSONDecodeError:
-                parsed_sheets = [(s.strip() or None) for s in sheet_names.split(",")]
-
-        file_items: list[tuple[str, bytes]] = []
-        for idx, upload in enumerate(files, start=1):
-            content = await upload.read()
-            if len(content) > MAX_UPLOAD_BYTES:
-                raise HTTPException(
-                    status_code=413,
-                    detail=f"'{upload.filename or f'Numune {idx}'}' dosyası 5 MB sınırını aşıyor.",
-                )
-            file_items.append((upload.filename or f"spectrum_{idx}.txt", content))
+        parsed_sheets = _parse_optional_json_param(sheet_names)
+        file_items = await _read_batch_uploads(files, max_total_bytes=MAX_BATCH_TOTAL_BYTES)
 
         if use_ai:
             rate_limiter.check_and_record(_get_client_ip(request))
@@ -820,6 +811,85 @@ def create_app() -> FastAPI:
         result["sample_note"] = sample_note.strip()
         result["audience_mode"] = normalized_mode
         result["ai_interpretation"] = _interpret_compare_with_gemini(
+            result,
+            sample_note=sample_note,
+            audience_mode=normalized_mode,
+            use_ai=use_ai,
+        )
+        return result
+
+    def _parse_optional_json_any(raw_text: str) -> Any:
+        txt = (raw_text or "").strip()
+        if not txt:
+            return None
+        try:
+            return json.loads(txt)
+        except json.JSONDecodeError:
+            return None
+
+    def _parse_optional_json_param(sheet_names_raw: str) -> list[str | None] | None:
+        txt = (sheet_names_raw or "").strip()
+        if not txt:
+            return None
+        loaded = _parse_optional_json_any(txt)
+        if isinstance(loaded, list):
+            return [(str(s).strip() or None) if s is not None else None for s in loaded]
+        return [(s.strip() or None) for s in txt.split(",")]
+
+    async def _read_batch_uploads(
+        files: list[UploadFile],
+        max_total_bytes: int = MAX_BATCH_TOTAL_BYTES,
+    ) -> list[tuple[str, bytes]]:
+        file_items: list[tuple[str, bytes]] = []
+        total_bytes = 0
+        for idx, upload in enumerate(files, start=1):
+            content = await upload.read()
+            if len(content) > MAX_UPLOAD_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"'{upload.filename or f'Numune {idx}'}' dosyası 5 MB sınırını aşıyor.",
+                )
+            total_bytes += len(content)
+            if total_bytes > max_total_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Toplu yükleme boyutu {max_total_bytes // (1024 * 1024)} MB sınırını aşıyor.",
+                )
+            file_items.append((upload.filename or f"spectrum_{idx}.txt", content))
+        return file_items
+
+    async def _run_analytical_batch_endpoint(
+        request: Request,
+        files: list[UploadFile],
+        sheet_names: str,
+        sample_note: str,
+        audience_mode: str,
+        use_ai: bool,
+        runner_fn: Any,
+        **runner_kwargs: Any,
+    ) -> dict[str, Any]:
+        normalized_mode = _normalize_audience_mode(audience_mode)
+        if not (1 <= len(files) <= 15):
+            raise HTTPException(
+                status_code=400,
+                detail="Çoklu seri analizi için lütfen 1 ile 15 arası dosya yükleyin.",
+            )
+        parsed_sheets = _parse_optional_json_param(sheet_names)
+        file_items = await _read_batch_uploads(files, max_total_bytes=MAX_BATCH_TOTAL_BYTES)
+        if use_ai:
+            rate_limiter.check_and_record(_get_client_ip(request))
+        try:
+            result = runner_fn(
+                file_items=file_items,
+                sheet_names=parsed_sheets,
+                **runner_kwargs,
+            )
+        except (UnsupportedSpectrumFormatError, SpectrumParseError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        result["sample_note"] = sample_note.strip()
+        result["audience_mode"] = normalized_mode
+        result["ai_interpretation"] = _interpret_analytical_with_gemini(
             result,
             sample_note=sample_note,
             audience_mode=normalized_mode,
@@ -945,7 +1015,7 @@ def create_app() -> FastAPI:
             if total_bytes > MAX_BATCH_TOTAL_BYTES:
                 raise HTTPException(
                     status_code=413,
-                    detail="Toplu PCA yüklemesi toplam 15 MB sınırını aşıyor.",
+                    detail="Toplu PCA yüklemesi toplam 20 MB sınırını aşıyor.",
                 )
             file_items.append((upload.filename or f"sample_{idx}.txt", content))
 
@@ -989,6 +1059,38 @@ def create_app() -> FastAPI:
             transition_type=transition_type,
         )
 
+    @app.post("/analyze/uvvis/batch")
+    async def analyze_uvvis_batch(
+        request: Request,
+        files: list[UploadFile] = File(...),
+        sheet_names: str = Form(""),
+        transition_type: str = Form("direct"),
+        kinetics_mode: str = Form("degradation"),
+        target_wavelength_nm: float | None = Form(None),
+        ref_baseline_nm: float | None = Form(None),
+        use_als_for_kinetics: bool = Form(False),
+        series_values: str = Form(""),
+        sample_note: str = Form(""),
+        audience_mode: str = Form("student"),
+        use_ai: bool = Form(True),
+    ) -> dict[str, Any]:
+        parsed_vals = _parse_optional_json_any(series_values)
+        return await _run_analytical_batch_endpoint(
+            request=request,
+            files=files,
+            sheet_names=sheet_names,
+            sample_note=sample_note,
+            audience_mode=audience_mode,
+            use_ai=use_ai,
+            runner_fn=analyze_uvvis_batch_bytes,
+            transition_type=transition_type,
+            kinetics_mode=kinetics_mode,
+            target_wavelength_nm=target_wavelength_nm,
+            ref_baseline_nm=ref_baseline_nm,
+            use_als_for_kinetics=use_als_for_kinetics,
+            series_values=parsed_vals,
+        )
+
     @app.post("/analyze/xrd")
     async def analyze_xrd(
         request: Request,
@@ -1009,6 +1111,31 @@ def create_app() -> FastAPI:
             use_ai=use_ai,
             runner_fn=analyze_xrd_bytes,
             sheet_name=(sheet_name or "").strip() or None,
+            anode=anode,
+            shape_factor_k=shape_factor_k,
+            peak_sensitivity=peak_sensitivity,
+        )
+
+    @app.post("/analyze/xrd/batch")
+    async def analyze_xrd_batch(
+        request: Request,
+        files: list[UploadFile] = File(...),
+        sheet_names: str = Form(""),
+        anode: str = Form("Cu"),
+        shape_factor_k: float = Form(0.9),
+        peak_sensitivity: str = Form("medium"),
+        sample_note: str = Form(""),
+        audience_mode: str = Form("student"),
+        use_ai: bool = Form(True),
+    ) -> dict[str, Any]:
+        return await _run_analytical_batch_endpoint(
+            request=request,
+            files=files,
+            sheet_names=sheet_names,
+            sample_note=sample_note,
+            audience_mode=audience_mode,
+            use_ai=use_ai,
+            runner_fn=analyze_xrd_batch_bytes,
             anode=anode,
             shape_factor_k=shape_factor_k,
             peak_sensitivity=peak_sensitivity,
@@ -1035,6 +1162,27 @@ def create_app() -> FastAPI:
             mode=mode,
         )
 
+    @app.post("/analyze/tga/batch")
+    async def analyze_tga_batch(
+        request: Request,
+        files: list[UploadFile] = File(...),
+        sheet_names: str = Form(""),
+        mode: str = Form("tga"),
+        sample_note: str = Form(""),
+        audience_mode: str = Form("student"),
+        use_ai: bool = Form(True),
+    ) -> dict[str, Any]:
+        return await _run_analytical_batch_endpoint(
+            request=request,
+            files=files,
+            sheet_names=sheet_names,
+            sample_note=sample_note,
+            audience_mode=audience_mode,
+            use_ai=use_ai,
+            runner_fn=analyze_tga_batch_bytes,
+            mode=mode,
+        )
+
     @app.post("/analyze/chromatography")
     async def analyze_chromatography(
         request: Request,
@@ -1053,6 +1201,27 @@ def create_app() -> FastAPI:
             use_ai=use_ai,
             runner_fn=analyze_chromatography_bytes,
             sheet_name=(sheet_name or "").strip() or None,
+            peak_sensitivity=peak_sensitivity,
+        )
+
+    @app.post("/analyze/chromatography/batch")
+    async def analyze_chromatography_batch(
+        request: Request,
+        files: list[UploadFile] = File(...),
+        sheet_names: str = Form(""),
+        peak_sensitivity: str = Form("medium"),
+        sample_note: str = Form(""),
+        audience_mode: str = Form("student"),
+        use_ai: bool = Form(True),
+    ) -> dict[str, Any]:
+        return await _run_analytical_batch_endpoint(
+            request=request,
+            files=files,
+            sheet_names=sheet_names,
+            sample_note=sample_note,
+            audience_mode=audience_mode,
+            use_ai=use_ai,
+            runner_fn=analyze_chromatography_batch_bytes,
             peak_sensitivity=peak_sensitivity,
         )
 

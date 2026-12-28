@@ -1695,10 +1695,10 @@ class FTIRAnalyzer:
         files: list[tuple[str, bytes]],
         sheet_names: list[str | None] | None = None,
     ) -> dict[str, Any]:
-        """Compare 2 or 3 FTIR spectra: overlay, cosine similarity, and peak shifts (Δν)."""
-        if not (2 <= len(files) <= 3):
+        """Compare 2 to 15 FTIR spectra: overlay, cosine similarity, and peak shifts (Δν)."""
+        if not (2 <= len(files) <= 15):
             raise SpectrumParseError(
-                f"Çoklu karşılaştırma için 2 veya 3 spektrum gerekir (gelen: {len(files)})."
+                f"Çoklu karşılaştırma için 2 ile 15 arası spektrum gerekir (gelen: {len(files)})."
             )
 
         parsed_list = [

@@ -6,10 +6,14 @@ Uses only NumPy, SciPy, and existing ``src/preprocess.py`` transformers alongsid
 
 from __future__ import annotations
 
+import math
+import re
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 from scipy.signal import find_peaks, peak_widths, savgol_filter
+from scipy.stats import linregress
 
 from src.inference import (
     MAX_DISPLAY_GRID_POINTS,
@@ -19,6 +23,92 @@ from src.inference import (
 )
 from src.preprocess import ALSBaselineCorrector
 from src.xrd_reference import match_xrd_phases
+
+
+def natural_sort_key(filename: str) -> tuple[int, float, list[tuple[int, float | str]], str]:
+    """Natural human-scientific sort order: KÖ < KS < numeric times/conc (5 < 10 < 120) < alpha."""
+    stem = Path(filename or "sample").stem.strip()
+    lower = stem.lower()
+    if re.search(r"(?:^|[\s_\-.])k[oö](?:$|[\s_\-.])", lower):
+        return (0, -2.0, [], lower)
+    if re.search(r"(?:^|[\s_\-.])ks(?:$|[\s_\-.])", lower):
+        return (0, -1.0, [], lower)
+
+    tokens: list[tuple[int, float | str]] = []
+    for part in re.split(r"(\d+(?:[.,]\d+)?)", lower):
+        if not part:
+            continue
+        if re.fullmatch(r"\d+(?:[.,]\d+)?", part):
+            try:
+                tokens.append((0, float(part.replace(",", "."))))
+                continue
+            except ValueError:
+                pass
+        tokens.append((1, part))
+    return (1, 0.0, tokens, lower)
+
+
+def extract_series_metadata_from_filename(filename: str) -> dict[str, Any]:
+    """Extract numeric time/concentration value, unit, and control role from spectrum filename."""
+    stem = Path(filename or "sample").stem.strip() or "numune"
+    lower = stem.lower()
+
+    if re.search(r"(?:^|[\s_\-.])k[oö](?:$|[\s_\-.])", lower):
+        return {"series_label": stem, "role": "pre_control", "numeric_value": None, "value_unit": ""}
+    if re.search(r"(?:^|[\s_\-.])ks(?:$|[\s_\-.])", lower):
+        return {"series_label": stem, "role": "zero_control", "numeric_value": 0.0, "value_unit": "dk"}
+
+    unit_match = re.search(
+        r"(\d+(?:[.,]\d+)?)\s*(dk|dakika|min|saat|hr|h|sn|sec|s|ppm|mg/ml|mg/l|ug/ml|µg/ml|mm|µm|um|m|%)\b",
+        lower,
+    )
+    if unit_match:
+        val = float(unit_match.group(1).replace(",", "."))
+        unit = unit_match.group(2)
+        role = "zero_control" if abs(val) < 1e-12 else "point"
+        return {"series_label": stem, "role": role, "numeric_value": val, "value_unit": unit}
+
+    num_match = re.search(r"(\d+(?:[.,]\d+)?)", lower)
+    if num_match:
+        val = float(num_match.group(1).replace(",", "."))
+        role = "zero_control" if abs(val) < 1e-12 else "point"
+        return {"series_label": stem, "role": role, "numeric_value": val, "value_unit": ""}
+
+    return {"series_label": stem, "role": "point", "numeric_value": None, "value_unit": ""}
+
+
+def _sort_batch_items(
+    file_items: list[tuple[str, bytes]],
+    sheet_names: list[str | None] | None = None,
+    series_values: list[Any] | dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Pair upload order metadata BEFORE sorting naturally so sheet/value overrides stay aligned."""
+    records: list[dict[str, Any]] = []
+    for orig_idx, (fname, fbytes) in enumerate(file_items):
+        sheet = sheet_names[orig_idx] if sheet_names and orig_idx < len(sheet_names) else None
+        user_val = None
+        if isinstance(series_values, dict):
+            stem = Path(fname).stem
+            if fname in series_values:
+                user_val = series_values[fname]
+            elif stem in series_values:
+                user_val = series_values[stem]
+        elif isinstance(series_values, list) and orig_idx < len(series_values):
+            user_val = series_values[orig_idx]
+
+        records.append(
+            {
+                "orig_idx": orig_idx,
+                "filename": fname,
+                "file_bytes": fbytes,
+                "sheet_name": (str(sheet).strip() or None) if sheet else None,
+                "user_value": user_val,
+                "sort_key": natural_sort_key(fname),
+            }
+        )
+
+    records.sort(key=lambda r: (r["sort_key"], r["orig_idx"]))
+    return records
 
 
 XRD_ANODE_WAVELENGTHS_A: dict[str, float] = {
@@ -125,8 +215,9 @@ def analyze_uvvis_bytes(
     filename: str,
     sheet_name: str | None = None,
     transition_type: str = "direct",
+    max_pts: int = 3000,
 ) -> dict[str, Any]:
-    """Analyze UV-Vis spectrum: auto %T->Abs, λmax peaks, and direct/indirect Tauc Eg."""
+    """Analyze UV-Vis spectrum: auto %T->Abs, ALS baseline, λmax peaks, and direct/indirect Tauc Eg."""
     trans_key = (transition_type or "direct").strip().lower()
     if trans_key not in {"direct", "indirect"}:
         raise ValueError("Geçersiz Tauc geçiş tipi; 'direct' veya 'indirect' olmalıdır.")
@@ -139,10 +230,13 @@ def analyze_uvvis_bytes(
             f"{x_min:.1f}–{x_max:.1f} nm."
         )
 
-    wl, y_u, _ = _to_uniform_grid(parsed.x, parsed.y, min_pts=40, max_pts=3000)
+    wl, y_u, _ = _to_uniform_grid(parsed.x, parsed.y, min_pts=40, max_pts=max_pts)
     declared_y = parsed.metadata.get("YUNITS", parsed.metadata.get("Vertical axis", ""))
     abs_y, y_unit_detected, converted = _detect_and_convert_y_unit(y_u, declared_y)
     trans_pct = np.clip(100.0 * (10.0 ** (-np.clip(abs_y, -0.1, 5.0))), 0.0, 112.0)
+
+    als_corr_mat = ALSBaselineCorrector(lam=1e5, p=0.01, n_iter=10).fit_transform(abs_y[None, :])
+    abs_als = np.maximum(0.0, als_corr_mat[0])
 
     # Smooth gently only for derivative-free peak stability while returning true absorbance
     span = max(float(np.ptp(abs_y)), 1e-6)
@@ -195,6 +289,7 @@ def analyze_uvvis_bytes(
         "spectrum": {
             "wavelengths_nm": np.round(wl, 2).tolist(),
             "absorbance": np.round(abs_y, 5).tolist(),
+            "als_corrected_absorbance": np.round(abs_als, 5).tolist(),
             "transmittance_pct": np.round(trans_pct, 2).tolist(),
             "tauc_hv_ev": np.round(hv, 4).tolist(),
             "tauc_direct_y": np.round(tauc_direct_y, 6).tolist(),
@@ -653,5 +748,504 @@ def analyze_chromatography_bytes(
             "total_area": round(float(sum(areas)), 3),
             "mean_plates_n": mean_n,
             "min_adjacent_rs": round(float(min(rs_vals)), 2) if rs_vals else None,
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
+# Multi-Series Batch Engines (1–15 Files, Natural Sorting & Kinetics/Metrics)
+# ---------------------------------------------------------------------------
+
+
+def _safe_float(val: Any) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        return float(val) if math.isfinite(float(val)) else None
+    s = str(val).strip().replace(",", ".")
+    if not s:
+        return None
+    try:
+        v = float(s)
+        return v if math.isfinite(v) else None
+    except ValueError:
+        return None
+
+
+def analyze_uvvis_batch_bytes(
+    file_items: list[tuple[str, bytes]],
+    sheet_names: list[str | None] | None = None,
+    transition_type: str = "direct",
+    kinetics_mode: str = "degradation",
+    target_wavelength_nm: float | None = None,
+    ref_baseline_nm: float | None = None,
+    use_als_for_kinetics: bool = False,
+    series_values: list[Any] | dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Analyze 1–15 UV-Vis spectra in natural time/conc order + kinetics & Beer-Lambert fit."""
+    if not (1 <= len(file_items) <= 15):
+        raise ValueError(f"Çoklu UV-Vis analizi için 1 ile 15 arası dosya gerekir (gelen: {len(file_items)}).")
+
+    mode_key = (kinetics_mode or "degradation").strip().lower()
+    if mode_key not in {"degradation", "calibration"}:
+        raise ValueError("Geçersiz kinetik modu; 'degradation' veya 'calibration' olmalıdır.")
+
+    sorted_recs = _sort_batch_items(file_items, sheet_names=sheet_names, series_values=series_values)
+    per_series: list[dict[str, Any]] = []
+
+    for idx, rec in enumerate(sorted_recs):
+        fname = rec["filename"]
+        res = analyze_uvvis_bytes(
+            rec["file_bytes"],
+            fname,
+            sheet_name=rec["sheet_name"],
+            transition_type=transition_type,
+            max_pts=1500,
+        )
+        meta = extract_series_metadata_from_filename(fname)
+        override_val = _safe_float(rec["user_value"])
+        num_val = override_val if override_val is not None else meta["numeric_value"]
+        role = meta["role"]
+        if override_val is not None:
+            role = "zero_control" if abs(override_val) < 1e-12 else "point"
+
+        per_series.append(
+            {
+                "index": idx + 1,
+                "filename": fname,
+                "series_label": meta["series_label"],
+                "role": role,
+                "numeric_value": num_val,
+                "value_unit": meta["value_unit"],
+                "file_info": res["file_info"],
+                "spectrum": res["spectrum"],
+                "tauc": res["tauc"],
+                "peaks": res["peaks"],
+                "summary": res["summary"],
+            }
+        )
+
+    global_lo = max(s["file_info"]["range_nm"][0] for s in per_series)
+    global_hi = min(s["file_info"]["range_nm"][1] for s in per_series)
+
+    # Pick reference spectrum for automatic λmax detection (prefer KS/t=0, else first non-KO, else #0)
+    ref_ser = next((s for s in per_series if s["role"] == "zero_control"), None)
+    if ref_ser is None:
+        ref_ser = next((s for s in per_series if s["role"] != "pre_control"), per_series[0])
+
+    if target_wavelength_nm is not None:
+        chosen_nm = float(target_wavelength_nm)
+        if chosen_nm < 180.0 or chosen_nm > 1200.0:
+            raise ValueError("Hedef dalga boyu 180–1200 nm aralığında olmalıdır.")
+    else:
+        vis_peaks = [p for p in ref_ser["peaks"] if 380.0 <= p["wavelength_nm"] <= 780.0]
+        if vis_peaks:
+            chosen_nm = float(vis_peaks[0]["wavelength_nm"])
+        elif ref_ser["summary"]["lambda_max_nm"] is not None:
+            chosen_nm = float(ref_ser["summary"]["lambda_max_nm"])
+        else:
+            wl_ref = np.asarray(ref_ser["spectrum"]["wavelengths_nm"], dtype=np.float64)
+            abs_ref = np.asarray(ref_ser["spectrum"]["absorbance"], dtype=np.float64)
+            chosen_nm = float(wl_ref[int(np.argmax(abs_ref))])
+    chosen_nm = round(chosen_nm, 2)
+
+    ref_bl_nm = float(ref_baseline_nm) if ref_baseline_nm is not None else None
+    raw_target_vals: list[float] = []
+    for s in per_series:
+        wl_i = np.asarray(s["spectrum"]["wavelengths_nm"], dtype=np.float64)
+        base_key = "als_corrected_absorbance" if use_als_for_kinetics else "absorbance"
+        y_i = np.asarray(s["spectrum"][base_key], dtype=np.float64)
+        a_val = float(np.interp(chosen_nm, wl_i, y_i))
+        if ref_bl_nm is not None:
+            y_abs_raw = np.asarray(s["spectrum"]["absorbance"], dtype=np.float64)
+            a_val = a_val - float(np.interp(ref_bl_nm, wl_i, y_abs_raw))
+        raw_target_vals.append(a_val)
+
+    # C0 (A0): earliest zero_control -> else earliest non-pre_control with positive A -> else first series
+    c0_idx = next((i for i, s in enumerate(per_series) if s["role"] == "zero_control"), None)
+    if c0_idx is None:
+        c0_idx = next(
+            (i for i, s in enumerate(per_series) if s["role"] != "pre_control" and raw_target_vals[i] > 1e-6),
+            0,
+        )
+    a0 = max(raw_target_vals[c0_idx], 1e-8)
+
+    kinetics_points: list[dict[str, Any]] = []
+    for i, s in enumerate(per_series):
+        a_val = raw_target_vals[i]
+        c_c0 = max(0.0, a_val / a0)
+        rem_pct = (1.0 - c_c0) * 100.0
+        ln_val = math.log(a0 / a_val) if (a_val > 1e-6 and a0 > 1e-6) else None
+        kinetics_points.append(
+            {
+                "index": s["index"],
+                "filename": s["filename"],
+                "series_label": s["series_label"],
+                "role": s["role"],
+                "value": s["numeric_value"],
+                "unit": s["value_unit"],
+                "absorbance": round(a_val, 5),
+                "c_over_c0": round(c_c0, 4),
+                "removal_pct": round(rem_pct, 2),
+                "ln_c0_over_c": round(ln_val, 5) if ln_val is not None else None,
+                "included_in_fit": bool(s["role"] != "pre_control" and s["numeric_value"] is not None and s["numeric_value"] >= 0),
+            }
+        )
+
+    # Pseudo-first-order fit: ln(C0/C) = k * t + b
+    deg_fit_pts = [
+        (float(p["value"]), float(p["ln_c0_over_c"]))
+        for p in kinetics_points
+        if p["included_in_fit"] and p["ln_c0_over_c"] is not None
+    ]
+    deg_fit: dict[str, Any] = {
+        "rate_constant_k": None,
+        "intercept": None,
+        "r2": None,
+        "half_life": None,
+        "fit_x": [],
+        "fit_y": [],
+        "n_fit_points": len(deg_fit_pts),
+    }
+    if len(deg_fit_pts) >= 2:
+        xs = np.array([t for t, _ in deg_fit_pts], dtype=np.float64)
+        ys = np.array([y for _, y in deg_fit_pts], dtype=np.float64)
+        if float(np.ptp(xs)) > 1e-9:
+            lr = linregress(xs, ys)
+            k_val = float(lr.slope)
+            b_val = float(lr.intercept)
+            r2_val = float(lr.rvalue ** 2) if math.isfinite(float(lr.rvalue)) else 0.0
+            x_line = [float(np.min(xs)), float(np.max(xs))]
+            y_line = [k_val * x_line[0] + b_val, k_val * x_line[1] + b_val]
+            deg_fit = {
+                "rate_constant_k": round(k_val, 5),
+                "intercept": round(b_val, 5),
+                "r2": round(r2_val, 4),
+                "half_life": round(math.log(2.0) / k_val, 3) if k_val > 1e-8 else None,
+                "fit_x": [round(v, 4) for v in x_line],
+                "fit_y": [round(v, 5) for v in y_line],
+                "n_fit_points": len(deg_fit_pts),
+            }
+
+    # Beer-Lambert calibration fit: A = slope * C + intercept
+    cal_pts = [
+        (float(p["value"]), float(p["absorbance"]))
+        for p in kinetics_points
+        if p["included_in_fit"]
+    ]
+    cal_fit: dict[str, Any] = {
+        "slope": None,
+        "intercept": None,
+        "r2": None,
+        "fit_x": [],
+        "fit_y": [],
+        "n_fit_points": len(cal_pts),
+    }
+    if len(cal_pts) >= 2:
+        cx = np.array([c for c, _ in cal_pts], dtype=np.float64)
+        cy = np.array([a for _, a in cal_pts], dtype=np.float64)
+        if float(np.ptp(cx)) > 1e-9:
+            lr_c = linregress(cx, cy)
+            m_val = float(lr_c.slope)
+            c_int = float(lr_c.intercept)
+            r2_c = float(lr_c.rvalue ** 2) if math.isfinite(float(lr_c.rvalue)) else 0.0
+            x_line = [float(np.min(cx)), float(np.max(cx))]
+            y_line = [m_val * x_line[0] + c_int, m_val * x_line[1] + c_int]
+            cal_fit = {
+                "slope": round(m_val, 6),
+                "intercept": round(c_int, 5),
+                "r2": round(r2_c, 4),
+                "fit_x": [round(v, 4) for v in x_line],
+                "fit_y": [round(v, 5) for v in y_line],
+                "n_fit_points": len(cal_pts),
+            }
+
+    max_rem = max((p["removal_pct"] for p in kinetics_points if p["included_in_fit"]), default=None)
+    return {
+        "analysis_type": "uvvis_batch",
+        "n_series": len(per_series),
+        "shared_range_nm": [round(global_lo, 2), round(global_hi, 2)],
+        "series": per_series,
+        "kinetics": {
+            "kinetics_mode": mode_key,
+            "target_wavelength_nm": chosen_nm,
+            "ref_baseline_nm": round(ref_bl_nm, 2) if ref_bl_nm is not None else None,
+            "use_als_for_kinetics": bool(use_als_for_kinetics),
+            "c0_series": per_series[c0_idx]["filename"],
+            "c0_absorbance": round(a0, 5),
+            "points": kinetics_points,
+            "pseudo_first_order": deg_fit,
+            "calibration": cal_fit,
+        },
+        "summary": {
+            "n_series": len(per_series),
+            "target_wavelength_nm": chosen_nm,
+            "c0_absorbance": round(a0, 5),
+            "max_removal_pct": max_rem,
+            "rate_constant_k": deg_fit["rate_constant_k"],
+            "kinetics_r2": deg_fit["r2"],
+            "half_life": deg_fit["half_life"],
+            "calibration_r2": cal_fit["r2"],
+            "calibration_slope": cal_fit["slope"],
+        },
+    }
+
+
+def analyze_xrd_batch_bytes(
+    file_items: list[tuple[str, bytes]],
+    sheet_names: list[str | None] | None = None,
+    anode: str = "Cu",
+    shape_factor_k: float = 0.9,
+    peak_sensitivity: str = "medium",
+) -> dict[str, Any]:
+    """Analyze 1–15 powder XRD patterns in natural order with summary table & phase candidates."""
+    if not (1 <= len(file_items) <= 15):
+        raise ValueError(f"Çoklu XRD analizi için 1 ile 15 arası dosya gerekir (gelen: {len(file_items)}).")
+
+    sorted_recs = _sort_batch_items(file_items, sheet_names=sheet_names)
+    series_out: list[dict[str, Any]] = []
+    comparison_table: list[dict[str, Any]] = []
+
+    for idx, rec in enumerate(sorted_recs):
+        fname = rec["filename"]
+        res = analyze_xrd_bytes(
+            rec["file_bytes"],
+            fname,
+            sheet_name=rec["sheet_name"],
+            anode=anode,
+            shape_factor_k=shape_factor_k,
+            peak_sensitivity=peak_sensitivity,
+        )
+        sm = res["summary"]
+        strongest_pk = max(res["peaks"], key=lambda p: p["relative_intensity_pct"], default=None)
+        top_ph = res["phase_matches"][0] if res["phase_matches"] else None
+        meta = extract_series_metadata_from_filename(fname)
+
+        series_out.append(
+            {
+                "index": idx + 1,
+                "filename": fname,
+                "series_label": meta["series_label"],
+                **res,
+            }
+        )
+        comparison_table.append(
+            {
+                "index": idx + 1,
+                "filename": fname,
+                "strongest_2theta": sm["strongest_peak_2theta"],
+                "d_spacing_a": strongest_pk["d_spacing_a"] if strongest_pk else None,
+                "mean_crystallite_nm": sm["mean_crystallite_nm"],
+                "crystallinity_index_pct": sm["crystallinity_index_pct"],
+                "n_peaks": sm["n_peaks"],
+                "top_phase_match": top_ph["phase_name"] if top_ph else None,
+                "top_phase_score": top_ph["score"] if top_ph else None,
+            }
+        )
+
+    cryst_vals = [r["mean_crystallite_nm"] for r in comparison_table if r["mean_crystallite_nm"] is not None]
+    ci_vals = [r["crystallinity_index_pct"] for r in comparison_table if r["crystallinity_index_pct"] is not None]
+    return {
+        "analysis_type": "xrd_batch",
+        "n_series": len(series_out),
+        "anode": series_out[0]["summary"]["anode"],
+        "wavelength_angstrom": series_out[0]["summary"]["wavelength_angstrom"],
+        "series": series_out,
+        "comparison_table": comparison_table,
+        "phase_matches": series_out[0]["phase_matches"],
+        "summary": {
+            "n_series": len(series_out),
+            "anode": series_out[0]["summary"]["anode"],
+            "mean_crystallite_across_series_nm": round(float(np.mean(cryst_vals)), 2) if cryst_vals else None,
+            "mean_crystallinity_pct": round(float(np.mean(ci_vals)), 1) if ci_vals else None,
+            "primary_phase_candidate": comparison_table[0]["top_phase_match"],
+        },
+    }
+
+
+def _temp_at_mass_threshold(temp: list[float], mass_pct: list[float], threshold_pct: float) -> float | None:
+    t_arr = np.asarray(temp, dtype=np.float64)
+    m_arr = np.asarray(mass_pct, dtype=np.float64)
+    if len(t_arr) < 2 or float(m_arr[0]) < threshold_pct:
+        return None
+    for i in range(1, len(m_arr)):
+        if m_arr[i] <= threshold_pct:
+            m0, m1 = float(m_arr[i - 1]), float(m_arr[i])
+            t0, t1 = float(t_arr[i - 1]), float(t_arr[i])
+            if abs(m1 - m0) < 1e-9:
+                return round(t1, 1)
+            frac = (m0 - threshold_pct) / (m0 - m1)
+            return round(t0 + frac * (t1 - t0), 1)
+    return None
+
+
+def analyze_tga_batch_bytes(
+    file_items: list[tuple[str, bytes]],
+    sheet_names: list[str | None] | None = None,
+    mode: str = "tga",
+) -> dict[str, Any]:
+    """Analyze 1–15 TGA or DSC thermograms and compare thermal stability milestones."""
+    if not (1 <= len(file_items) <= 15):
+        raise ValueError(f"Çoklu TGA/DSC analizi için 1 ile 15 arası dosya gerekir (gelen: {len(file_items)}).")
+
+    sorted_recs = _sort_batch_items(file_items, sheet_names=sheet_names)
+    series_out: list[dict[str, Any]] = []
+    comparison_table: list[dict[str, Any]] = []
+
+    for idx, rec in enumerate(sorted_recs):
+        fname = rec["filename"]
+        res = analyze_tga_bytes(rec["file_bytes"], fname, sheet_name=rec["sheet_name"], mode=mode)
+        sm = res["summary"]
+        meta = extract_series_metadata_from_filename(fname)
+
+        if res["mode"] == "tga":
+            sp = res["spectrum"]
+            t5 = _temp_at_mass_threshold(sp["temperature_c"], sp["mass_pct"], 95.0)
+            t50 = _temp_at_mass_threshold(sp["temperature_c"], sp["mass_pct"], 50.0)
+            comparison_table.append(
+                {
+                    "index": idx + 1,
+                    "filename": fname,
+                    "t_5pct_c": t5,
+                    "t_50pct_c": t50,
+                    "t_max_dtg_c": sm["max_dtg_temp_c"],
+                    "total_loss_pct": sm["total_mass_loss_pct"],
+                    "residue_pct": sm["residue_pct"],
+                }
+            )
+        else:
+            comparison_table.append(
+                {
+                    "index": idx + 1,
+                    "filename": fname,
+                    "n_peaks": sm["n_peaks"],
+                    "dominant_peak_c": sm["dominant_peak_c"],
+                    "dominant_direction": sm["dominant_direction"],
+                    "temp_range_c": res["file_info"]["temp_range_c"],
+                }
+            )
+
+        series_out.append(
+            {
+                "index": idx + 1,
+                "filename": fname,
+                "series_label": meta["series_label"],
+                **res,
+            }
+        )
+
+    return {
+        "analysis_type": "tga_batch",
+        "mode": series_out[0]["mode"],
+        "n_series": len(series_out),
+        "series": series_out,
+        "comparison_table": comparison_table,
+        "summary": {
+            "mode": series_out[0]["mode"],
+            "n_series": len(series_out),
+            "first_sample_t5_c": comparison_table[0].get("t_5pct_c") if series_out[0]["mode"] == "tga" else None,
+            "last_sample_residue_pct": comparison_table[-1].get("residue_pct") if series_out[0]["mode"] == "tga" else None,
+        },
+    }
+
+
+def analyze_chromatography_batch_bytes(
+    file_items: list[tuple[str, bytes]],
+    sheet_names: list[str | None] | None = None,
+    peak_sensitivity: str = "medium",
+) -> dict[str, Any]:
+    """Analyze 1–15 HPLC/GC chromatograms and track peak area changes across Rt (±0.2)."""
+    if not (1 <= len(file_items) <= 15):
+        raise ValueError(f"Çoklu HPLC/GC analizi için 1 ile 15 arası dosya gerekir (gelen: {len(file_items)}).")
+
+    sorted_recs = _sort_batch_items(file_items, sheet_names=sheet_names)
+    series_out: list[dict[str, Any]] = []
+    comparison_table: list[dict[str, Any]] = []
+
+    for idx, rec in enumerate(sorted_recs):
+        fname = rec["filename"]
+        res = analyze_chromatography_bytes(
+            rec["file_bytes"], fname, sheet_name=rec["sheet_name"], peak_sensitivity=peak_sensitivity
+        )
+        sm = res["summary"]
+        meta = extract_series_metadata_from_filename(fname)
+
+        series_out.append(
+            {
+                "index": idx + 1,
+                "filename": fname,
+                "series_label": meta["series_label"],
+                **res,
+            }
+        )
+        comparison_table.append(
+            {
+                "index": idx + 1,
+                "filename": fname,
+                "n_peaks": sm["n_peaks"],
+                "dominant_rt": sm["dominant_rt"],
+                "dominant_area_pct": sm["dominant_area_pct"],
+                "total_area": sm["total_area"],
+                "mean_plates_n": sm["mean_plates_n"],
+                "min_adjacent_rs": sm["min_adjacent_rs"],
+            }
+        )
+
+    # Cluster retention times within +-0.20 tolerance across all series
+    clusters: list[list[float]] = []
+    for s in series_out:
+        for pk in s["peaks"]:
+            rt_val = float(pk["rt_peak"])
+            placed = False
+            for cl in clusters:
+                if abs(rt_val - float(np.mean(cl))) <= 0.20:
+                    cl.append(rt_val)
+                    placed = True
+                    break
+            if not placed:
+                clusters.append([rt_val])
+
+    centers = sorted(round(float(np.mean(cl)), 3) for cl in clusters)
+    # Keep up to 10 most prominent/frequent Rt windows
+    common_tracking: list[dict[str, Any]] = []
+    for center in centers:
+        per_sample: list[dict[str, Any]] = []
+        total_hit_area = 0.0
+        for s in series_out:
+            candidates = [pk for pk in s["peaks"] if abs(float(pk["rt_peak"]) - center) <= 0.20]
+            best = max(candidates, key=lambda pk: pk["area"], default=None)
+            if best is not None:
+                total_hit_area += float(best["area_pct"])
+            per_sample.append(
+                {
+                    "filename": s["filename"],
+                    "rt_peak": best["rt_peak"] if best else None,
+                    "area": best["area"] if best else 0.0,
+                    "area_pct": best["area_pct"] if best else 0.0,
+                }
+            )
+        common_tracking.append(
+            {
+                "rt_center": center,
+                "score_weight": total_hit_area,
+                "samples": per_sample,
+            }
+        )
+
+    common_tracking.sort(key=lambda item: item["score_weight"], reverse=True)
+    common_tracking = sorted(common_tracking[:10], key=lambda item: item["rt_center"])
+    for item in common_tracking:
+        item.pop("score_weight", None)
+
+    return {
+        "analysis_type": "chromatography_batch",
+        "n_series": len(series_out),
+        "series": series_out,
+        "comparison_table": comparison_table,
+        "common_peak_tracking": common_tracking,
+        "summary": {
+            "n_series": len(series_out),
+            "n_tracked_rt_windows": len(common_tracking),
+            "first_dominant_rt": comparison_table[0]["dominant_rt"],
         },
     }

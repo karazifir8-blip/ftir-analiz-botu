@@ -1614,7 +1614,163 @@ th {
   margin-top: 3px;
 }
 
+/* ------------------ Plot Studio & UV-Vis Kinetics Panel ------------------ */
+.studio-shell {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border);
+}
+
+.studio-top-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.studio-top-left,
+.studio-top-right,
+.studio-layout-pills,
+.studio-palette-row,
+.studio-cust-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.studio-offset-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: var(--muted);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 9px;
+}
+
+.studio-offset-wrap input[type="range"] {
+  width: 90px;
+  accent-color: var(--accent);
+}
+
+.studio-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.studio-panel {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  min-width: 0;
+}
+
+.studio-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 0.88rem;
+}
+
+.studio-table-wrap {
+  max-height: 290px;
+  overflow: auto;
+}
+
+.studio-name-inp,
+.studio-dash-sel,
+.studio-width-sel {
+  width: 100%;
+  min-width: 78px;
+  padding: 5px 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.82rem;
+}
+
+.studio-color-inp {
+  width: 34px;
+  height: 28px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.studio-row-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+.series-row-hidden {
+  opacity: 0.55;
+}
+
+.studio-cust-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.bounds-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.kin-val-inp {
+  width: 82px;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 0.82rem;
+}
+
+.beer-calc-box {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.88rem;
+}
+
+.beer-calc-box input {
+  width: 110px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: "JetBrains Mono", monospace;
+}
+
 @media (max-width: 1080px) {
+  .studio-grid {
+    grid-template-columns: 1fr;
+  }
   .kpi-grid-5 {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -1678,6 +1834,8 @@ th {
   .chat-input-row,
   .drawer-backdrop,
   .custom-drawer,
+  .studio-shell,
+  .beer-calc-box,
   .no-print {
     display: none !important;
   }
