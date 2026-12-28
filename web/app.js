@@ -84,6 +84,7 @@ const modulePanels = {
 const tabButtons = document.querySelectorAll(".tab-btn");
 const singlePane = document.getElementById("single-pane");
 const comparePane = document.getElementById("compare-pane");
+const batchPane = document.getElementById("batch-pane");
 
 const fileInput = document.getElementById("file-input");
 const dropZone = document.getElementById("drop-zone");
@@ -98,6 +99,12 @@ const sampleNoteInput = document.getElementById("sample-note");
 const audienceSelect = document.getElementById("audience-mode");
 const peakSensitivitySelect = document.getElementById("peak-sensitivity");
 const useAiCheckbox = document.getElementById("use-ai-checkbox");
+const baselineMethodSelect = document.getElementById("baseline-method");
+const alsLamSelect = document.getElementById("als-lam");
+const searchModeSelect = document.getElementById("search-mode");
+const cutMinInput = document.getElementById("cut-min-cm1");
+const cutMaxInput = document.getElementById("cut-max-cm1");
+const flattenDiamondCheckbox = document.getElementById("flatten-atr-diamond");
 const analyzeBtn = document.getElementById("analyze-btn");
 const errorBanner = document.getElementById("error-banner");
 const loadingBanner = document.getElementById("loading-banner");
@@ -106,6 +113,7 @@ const resultsSection = document.getElementById("results-section");
 const ftirCoordBadge = document.getElementById("ftir-coord-badge");
 const peaksFilterInput = document.getElementById("peaks-filter-input");
 const toggleIrRegionsBtn = document.getElementById("toggle-ir-regions-btn");
+const ftirShowBaselineBtn = document.getElementById("ftir-show-baseline-btn");
 const ftirInvertYBtn = document.getElementById("ftir-invert-y-btn");
 const ftirManualPinBtn = document.getElementById("ftir-manual-pin-btn");
 const ftirClearPinsBtn = document.getElementById("ftir-clear-pins-btn");
@@ -143,6 +151,10 @@ const compareGridBtn = document.getElementById("compare-grid-btn");
 const comparePubBtn = document.getElementById("compare-pub-btn");
 const comparePlotPngBtn = document.getElementById("compare-plot-png-btn");
 const comparePlotSvgBtn = document.getElementById("compare-plot-svg-btn");
+const subtractControlsBar = document.getElementById("subtract-controls-bar");
+const subtractKSlider = document.getElementById("subtract-k-slider");
+const subtractKVal = document.getElementById("subtract-k-val");
+const subtractAutoBtn = document.getElementById("subtract-auto-btn");
 const copyCompareAiBtn = document.getElementById("copy-compare-ai-btn");
 const copyCompareThesisBtn = document.getElementById("copy-compare-thesis-btn");
 
@@ -165,6 +177,7 @@ let lastResult = null;
 let currentView = "als";
 let currentZoom = "full";
 let showIrRegionsSingle = false;
+let ftirShowBaseline = false;
 let ftirInvertY = false;
 let ftirShowGrid = true;
 let ftirPubMode = false;
@@ -185,11 +198,13 @@ let showIrRegionsCompare = false;
 let compareInvertY = false;
 let compareShowGrid = true;
 let comparePubMode = false;
+let lastBatchResult = null;
 
 const moduleResults = { uvvis: null, xrd: null, tga: null, chromatography: null };
 const chatHistoryByKey = {
   ftir_single: [],
   ftir_compare: [],
+  ftir_batch: [],
   uvvis: [],
   xrd: [],
   tga: [],
@@ -328,6 +343,10 @@ function applyTheme(theme) {
   if (lastResult) renderSpectrumPlot(lastResult);
   if (lastCompareResult) renderComparePlot(lastCompareResult);
   if (activeMirrorRef && lastResult) renderCurrentMirrorPlot();
+  if (window.LabWorkbench) {
+    window.LabWorkbench.redrawSingleTools?.();
+    window.LabWorkbench.redrawBatchPca?.();
+  }
   if (window.LabAnalytical) window.LabAnalytical.redrawAll();
 }
 
@@ -514,8 +533,9 @@ tabButtons.forEach((btn) => {
       b.classList.toggle("active", on);
       b.setAttribute("aria-selected", on ? "true" : "false");
     });
-    singlePane.classList.toggle("hidden", activeTab !== "single");
-    comparePane.classList.toggle("hidden", activeTab !== "compare");
+    singlePane?.classList.toggle("hidden", activeTab !== "single");
+    comparePane?.classList.toggle("hidden", activeTab !== "compare");
+    batchPane?.classList.toggle("hidden", activeTab !== "batch");
     refreshChatVisibility();
   });
 });
@@ -587,6 +607,21 @@ if (toggleIrRegionsBtn) {
     showIrRegionsSingle = !showIrRegionsSingle;
     toggleIrRegionsBtn.setAttribute("aria-pressed", showIrRegionsSingle ? "true" : "false");
     toggleIrRegionsBtn.classList.toggle("active", showIrRegionsSingle);
+    if (lastResult) renderSpectrumPlot(lastResult);
+  });
+}
+
+if (ftirShowBaselineBtn) {
+  ftirShowBaselineBtn.addEventListener("click", () => {
+    ftirShowBaseline = !ftirShowBaseline;
+    ftirShowBaselineBtn.setAttribute("aria-pressed", ftirShowBaseline ? "true" : "false");
+    ftirShowBaselineBtn.classList.toggle("active", ftirShowBaseline);
+    if (ftirShowBaseline && currentView !== "raw") {
+      currentView = "raw";
+      document.querySelectorAll(".toggle-btn[data-view]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.view === "raw");
+      });
+    }
     if (lastResult) renderSpectrumPlot(lastResult);
   });
 }
@@ -663,6 +698,14 @@ async function runAnalysis() {
   formData.append("sample_note", sampleNoteInput.value || "");
   formData.append("audience_mode", audienceSelect.value || "student");
   formData.append("peak_sensitivity", peakSensitivitySelect?.value || "medium");
+  formData.append("baseline_method", baselineMethodSelect?.value || "als");
+  formData.append("als_lam", alsLamSelect?.value || "100000");
+  formData.append("search_mode", searchModeSelect?.value || "hybrid");
+  formData.append("flatten_atr_diamond", flattenDiamondCheckbox?.checked ? "true" : "false");
+  const cutMin = (cutMinInput?.value || "").trim();
+  const cutMax = (cutMaxInput?.value || "").trim();
+  if (cutMin) formData.append("cut_min_cm1", cutMin);
+  if (cutMax) formData.append("cut_max_cm1", cutMax);
   if (singleSheetWrap && !singleSheetWrap.classList.contains("hidden") && singleSheetSelect?.value) {
     formData.append("sheet_name", singleSheetSelect.value);
   }
@@ -686,6 +729,7 @@ async function runAnalysis() {
     ftirClearPinsBtn?.classList.add("hidden");
     currentZoom = "full";
     updateZoomButtonStates(".zoom-group [data-zoom]", "zoom", "full");
+    window.LabWorkbench?.resetSingleTools?.();
     chatHistoryByKey.ftir_single = [];
     renderResults(payload);
     refreshChatVisibility();
@@ -837,6 +881,22 @@ function renderSpectrumPlot(data) {
     ...buildNonOverlappingPeakTraces(data.peaks, peakYField, markerTextPos, pal),
   ];
 
+  if (
+    ftirShowBaseline &&
+    currentView === "raw" &&
+    Array.isArray(data.spectrum.baseline) &&
+    data.spectrum.baseline.length === wn.length
+  ) {
+    traces.push({
+      x: wn,
+      y: data.spectrum.baseline,
+      type: "scatter",
+      mode: "lines",
+      name: `Taban Çizgisi (${(data.preprocessing?.baseline_method || "als").toUpperCase()})`,
+      line: { color: "#f59e0b", width: 1.8, dash: "dash" },
+    });
+  }
+
   if (selectedPeakWn !== null && peakYField && data.peaks) {
     const selPeak = data.peaks.find((p) => p.wavenumber_cm1 === selectedPeakWn);
     if (selPeak && selPeak[peakYField] !== undefined) {
@@ -938,6 +998,23 @@ async function openMirrorForMatch(refIndex) {
     errorBanner.textContent = err.message || "Referans eğrisi yüklenemedi.";
     errorBanner.classList.remove("hidden");
   }
+}
+
+function openMirrorForCustomRecord(customId) {
+  if (!customId || !lastResult || !window.LabCustomLibrary) return;
+  const rec = window.LabCustomLibrary.getRecordById(customId);
+  if (!rec) return;
+  activeMirrorRef = {
+    label: rec.label,
+    chem_class: rec.chem_class,
+    source: "Özel Kütüphane",
+    technique: rec.technique || "Tarayıcı Kaydı",
+    wavenumbers_cm1: rec.grid_wavenumbers_cm1,
+    als_snv_unit: rec.als_snv_unit,
+  };
+  mirrorPlotCard.classList.remove("hidden");
+  renderCurrentMirrorPlot();
+  mirrorPlotCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
 document.querySelectorAll(".mirror-mode-btn").forEach((btn) => {
@@ -1056,6 +1133,26 @@ function renderKpiBar(data) {
     : null;
   document.getElementById("kpi-peaks-value").textContent = `${peaks.length} Pik`;
   document.getElementById("kpi-peaks-sub").textContent = mainPeak ? `Ana Pik: ${mainPeak.wavenumber_cm1} cm⁻¹` : "Belirgin pik yok";
+
+  const snrValEl = document.getElementById("kpi-snr-value");
+  const snrSubEl = document.getElementById("kpi-snr-sub");
+  const diagSnr = data.diagnostics;
+  if (snrValEl && snrSubEl) {
+    if (diagSnr && diagSnr.snr !== undefined && diagSnr.snr !== null) {
+      snrValEl.textContent = `${Number(diagSnr.snr).toFixed(1)}`;
+      snrSubEl.textContent = `${diagSnr.snr_quality || "Orta"} Kalite`;
+      snrValEl.className =
+        diagSnr.snr_quality === "Yüksek"
+          ? "kpi-value mono kpi-badge-ok"
+          : diagSnr.snr_quality === "Düşük"
+            ? "kpi-value mono kpi-badge-warn"
+            : "kpi-value mono";
+    } else {
+      snrValEl.textContent = "-";
+      snrSubEl.textContent = "-";
+      snrValEl.className = "kpi-value mono";
+    }
+  }
 
   const diag = computeMoistureAndCo2Summary(data);
   const diagValEl = document.getElementById("kpi-diagnostics-value");
@@ -1250,6 +1347,16 @@ function renderResults(data) {
     }
   }
 
+  const snrBanner = document.getElementById("snr-warning-banner");
+  if (snrBanner) {
+    if (data.diagnostics?.snr_warning) {
+      snrBanner.textContent = data.diagnostics.snr_warning;
+      snrBanner.classList.remove("hidden");
+    } else {
+      snrBanner.classList.add("hidden");
+    }
+  }
+
   const covBanner = document.getElementById("coverage-warning-banner");
   if (info.coverage_warning) {
     covBanner.textContent = info.coverage_warning;
@@ -1291,33 +1398,7 @@ function renderResults(data) {
 
   document.getElementById("ood-content").innerHTML = renderConfidenceGauge(data.ood);
 
-  const matchBody = document.querySelector("#matches-table tbody");
-  matchBody.innerHTML = data.top_matches
-    .map((m) => {
-      const simPct = (Number(m.similarity) * 100).toFixed(1);
-      return `
-        <tr>
-          <td class="mono"><strong>${m.rank}</strong></td>
-          <td>
-            <div class="sim-cell">
-              <div class="sim-bar-bg"><div class="sim-bar-fill" style="width:${Math.min(100, Number(simPct))}%"></div></div>
-              <span class="mono"><strong>%${simPct}</strong></span>
-            </div>
-          </td>
-          <td><strong>${escapeHtml(m.label)}</strong></td>
-          <td><span class="class-pill">${escapeHtml(translateChemClass(m.chem_class))}</span></td>
-          <td><span class="source-pill">${escapeHtml(m.source)}</span></td>
-          <td>${escapeHtml(m.technique)}</td>
-          <td>${formatFormulaHtml(m.chemical_info || "-")}</td>
-          <td class="no-print">
-            <button type="button" class="chip-btn mirror-trigger-btn" data-ref-index="${m.ref_index}">
-              Grafikte Kıyasla
-            </button>
-          </td>
-        </tr>
-      `;
-    })
-    .join("");
+  renderMatchesTable(data);
 
   if (peaksFilterInput) peaksFilterInput.value = "";
   renderPeaksTable(data.peaks);
@@ -1335,7 +1416,53 @@ function renderResults(data) {
   resultsSection.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
+function renderMatchesTable(data) {
+  const matchBody = document.querySelector("#matches-table tbody");
+  if (!matchBody || !data) return;
+  const searchMode = data.preprocessing?.search_mode || "hybrid";
+  const customMatches = window.LabCustomLibrary?.findMatches?.(data, searchMode, 3) || [];
+  const serverMatches = Array.isArray(data.top_matches) ? data.top_matches : [];
+  const combined = [...serverMatches, ...customMatches]
+    .sort((a, b) => Number(b.similarity || 0) - Number(a.similarity || 0))
+    .slice(0, 5);
+
+  matchBody.innerHTML = combined
+    .map((m, idx) => {
+      const simPct = (Number(m.similarity || 0) * 100).toFixed(1);
+      const alsPart = m.similarity_als_snv !== undefined ? `ALS+SNV: %${(Number(m.similarity_als_snv) * 100).toFixed(1)}` : "";
+      const d1Part = m.similarity_deriv1 !== undefined ? `1. Türev: %${(Number(m.similarity_deriv1) * 100).toFixed(1)}` : "";
+      const breakdownTitle = [alsPart, d1Part].filter(Boolean).join(" • ");
+      const sourceCls = m.is_custom_library ? "source-pill source-pill-custom" : "source-pill";
+      const mirrorBtn = m.is_custom_library
+        ? `<button type="button" class="chip-btn mirror-trigger-btn" data-custom-id="${escapeHtml(m.custom_record_id)}">Grafikte Kıyasla</button>`
+        : `<button type="button" class="chip-btn mirror-trigger-btn" data-ref-index="${m.ref_index}">Grafikte Kıyasla</button>`;
+      return `
+        <tr>
+          <td class="mono"><strong>${idx + 1}</strong></td>
+          <td title="${escapeHtml(breakdownTitle)}">
+            <div class="sim-cell">
+              <div class="sim-bar-bg"><div class="sim-bar-fill" style="width:${Math.min(100, Number(simPct))}%"></div></div>
+              <span class="mono"><strong>%${simPct}</strong></span>
+            </div>
+          </td>
+          <td><strong>${escapeHtml(m.label)}</strong></td>
+          <td><span class="class-pill">${escapeHtml(translateChemClass(m.chem_class))}</span></td>
+          <td><span class="${sourceCls}">${escapeHtml(m.source)}</span></td>
+          <td>${escapeHtml(m.technique || "-")}</td>
+          <td>${formatFormulaHtml(m.chemical_info || "-")}</td>
+          <td class="no-print">${mirrorBtn}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
 document.querySelector("#matches-table tbody")?.addEventListener("click", (e) => {
+  const customBtn = e.target.closest(".mirror-trigger-btn[data-custom-id]");
+  if (customBtn) {
+    openMirrorForCustomRecord(customBtn.dataset.customId);
+    return;
+  }
   const btn = e.target.closest(".mirror-trigger-btn[data-ref-index]");
   if (!btn) return;
   openMirrorForMatch(Number(btn.dataset.refIndex));
@@ -1378,6 +1505,8 @@ compareSheetsWrap?.addEventListener("change", (e) => {
 function setCompareFiles(fileList) {
   compareFiles = Array.from(fileList || []).slice(0, 3);
   compareErrorBanner.classList.add("hidden");
+  window.LabWorkbench?.clearSubtractCache?.();
+  if (subtractControlsBar) subtractControlsBar.classList.add("hidden");
 
   if (compareFiles.length === 0) {
     compareFileChips.classList.add("hidden");
@@ -1488,6 +1617,9 @@ async function runComparison() {
   compareErrorBanner.classList.add("hidden");
   const stepperTimers = startStepper(compareLoadingBanner);
   compareBtn.disabled = true;
+  window.LabWorkbench?.clearSubtractCache?.();
+  if (subtractKSlider) subtractKSlider.value = "1.00";
+  if (subtractKVal) subtractKVal.textContent = "k = 1.00";
 
   const formData = new FormData();
   const sheetArr = compareFiles.map((_, idx) => compareSheetSelections[idx] || null);
@@ -1519,8 +1651,61 @@ async function runComparison() {
 
 compareBtn.addEventListener("click", runComparison);
 
+let subtractFetchInFlight = false;
+if (subtractKSlider) {
+  subtractKSlider.addEventListener("input", async () => {
+    const kVal = Number(subtractKSlider.value || 1);
+    if (subtractKVal) subtractKVal.textContent = `k = ${kVal.toFixed(2)}`;
+    if (!window.LabWorkbench) return;
+    if (window.LabWorkbench.getSubtractCache?.()) {
+      window.LabWorkbench.renderLocalScaledSubtract(kVal);
+    } else if (!subtractFetchInFlight && compareFiles.length >= 2) {
+      subtractFetchInFlight = true;
+      try {
+        await window.LabWorkbench.fetchSubtractFromServer(compareFiles, compareSheetSelections, kVal, false);
+        const latestK = Number(subtractKSlider.value || kVal);
+        window.LabWorkbench.renderLocalScaledSubtract(latestK);
+      } catch (err) {
+        compareErrorBanner.textContent = err.message || "Spektrum çıkarma başarısız oldu.";
+        compareErrorBanner.classList.remove("hidden");
+      } finally {
+        subtractFetchInFlight = false;
+      }
+    }
+  });
+}
+
+if (subtractAutoBtn) {
+  subtractAutoBtn.addEventListener("click", async () => {
+    if (!window.LabWorkbench || compareFiles.length < 2) return;
+    subtractAutoBtn.disabled = true;
+    compareErrorBanner.classList.add("hidden");
+    try {
+      const kVal = Number(subtractKSlider?.value || 1);
+      const res = await window.LabWorkbench.fetchSubtractFromServer(compareFiles, compareSheetSelections, kVal, true);
+      if (res) {
+        if (subtractKSlider) subtractKSlider.value = Number(res.factor_k).toFixed(2);
+        if (subtractKVal) subtractKVal.textContent = `k = ${Number(res.factor_k).toFixed(2)}`;
+        window.LabWorkbench.renderLocalScaledSubtract(res.factor_k);
+      }
+    } catch (err) {
+      compareErrorBanner.textContent = err.message || "Otomatik k optimizasyonu başarısız oldu.";
+      compareErrorBanner.classList.remove("hidden");
+    } finally {
+      subtractAutoBtn.disabled = false;
+    }
+  });
+}
+
 function renderComparePlot(data) {
   if (!window.LabPlot) return;
+  if (subtractControlsBar) {
+    subtractControlsBar.classList.toggle("hidden", !(currentCompareLayout === "difference" && compareFiles.length >= 2));
+  }
+  if (currentCompareLayout === "difference" && window.LabWorkbench?.getSubtractCache?.()) {
+    window.LabWorkbench.renderLocalScaledSubtract(Number(subtractKSlider?.value || 1));
+    return;
+  }
   const pal = window.LabPlot.getPalette(comparePubMode);
   const wn = data.wavenumbers_cm1;
   let yTitle = "ALS Düzeltilmiş Absorbans";
@@ -1719,17 +1904,35 @@ function renderCompareResults(data) {
 
 /* ------------------ 5-Module Contextual AI Chat ------------------ */
 function getActiveChatKey() {
-  if (activeModule === "ftir") return activeTab === "compare" ? "ftir_compare" : "ftir_single";
+  if (activeModule === "ftir") {
+    if (activeTab === "compare") return "ftir_compare";
+    if (activeTab === "batch") return "ftir_batch";
+    return "ftir_single";
+  }
   return activeModule;
 }
 
 function getActiveAnalysisPayload() {
-  if (activeModule === "ftir") return activeTab === "compare" ? lastCompareResult : lastResult;
+  if (activeModule === "ftir") {
+    if (activeTab === "compare") return lastCompareResult;
+    if (activeTab === "batch") return lastBatchResult;
+    return lastResult;
+  }
   return moduleResults[activeModule];
 }
 
 function buildCompactChatContext() {
   if (activeModule === "ftir") {
+    if (activeTab === "batch" && lastBatchResult) {
+      return {
+        mode: "batch_pca",
+        sample_note: lastBatchResult.sample_note || "",
+        n_samples: lastBatchResult.n_samples,
+        explained_variance_pct: lastBatchResult.explained_variance_pct,
+        n_outliers: lastBatchResult.n_outliers,
+        samples: lastBatchResult.samples,
+      };
+    }
     if (activeTab === "compare" && lastCompareResult) {
       const c = lastCompareResult;
       return {
@@ -1755,6 +1958,7 @@ function buildCompactChatContext() {
         predictions: r.predictions,
         class_conflict: r.class_conflict,
         ood: r.ood,
+        diagnostics: r.diagnostics || null,
         top_matches: r.top_matches,
         peaks: r.peaks,
         broad_bands: r.broad_bands || [],
@@ -1834,6 +2038,8 @@ function refreshChatVisibility() {
 
   if (activeModule === "ftir" && activeTab === "compare") {
     chatContextBadge.textContent = `Bağlam: FTIR Karşılaştırma (${activeRes.spectra.map((s) => s.filename).join(" vs ")})`;
+  } else if (activeModule === "ftir" && activeTab === "batch") {
+    chatContextBadge.textContent = `Bağlam: Toplu PCA (${activeRes.n_samples} numune)`;
   } else if (activeModule === "ftir") {
     chatContextBadge.textContent = `Bağlam: FTIR — ${activeRes.file_info.filename} (${activeRes.peaks.length} pik)`;
   } else {
@@ -1933,11 +2139,24 @@ window.LabApp = {
   API_BASE_URL,
   fetchWithTimeout,
   escapeHtml,
+  translateChemClass,
   renderAiSection,
   startStepper,
   stopStepper,
   inspectExcelSheetsForSelect,
   getSharedAudienceMode: () => audienceSelect?.value || "student",
+  getLastFtirResult: () => lastResult,
+  getFtirPubMode: () => ftirPubMode,
+  getFtirShowGrid: () => ftirShowGrid,
+  getComparePubMode: () => comparePubMode,
+  getCompareShowGrid: () => compareShowGrid,
+  getCompareInvertY: () => compareInvertY,
+  getCompareZoom: () => currentCompareZoom,
+  setBatchPcaResult: (payload) => {
+    lastBatchResult = payload;
+    chatHistoryByKey.ftir_batch = [];
+    refreshChatVisibility();
+  },
   setModuleResult: (modKey, payload) => {
     moduleResults[modKey] = payload;
     chatHistoryByKey[modKey] = [];
@@ -1945,5 +2164,9 @@ window.LabApp = {
   },
   markSystemReady,
 };
+
+window.LabCustomLibrary?.setOnLibraryChange?.(() => {
+  if (lastResult) renderMatchesTable(lastResult);
+});
 
 checkApiHealth(false);

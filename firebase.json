@@ -62,6 +62,24 @@
             "value": "no-cache, must-revalidate"
           }
         ]
+      },
+      {
+        "source": "/custom_library.js",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, must-revalidate"
+          }
+        ]
+      },
+      {
+        "source": "/ftir_workbench.js",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, must-revalidate"
+          }
+        ]
       }
     ]
   }

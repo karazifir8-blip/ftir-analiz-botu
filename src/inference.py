@@ -22,31 +22,32 @@ import xlrd
 from scipy.signal import find_peaks, savgol_filter
 from sklearn.metrics.pairwise import cosine_similarity
 
+from src.binary_readers import BinarySpectrumError, parse_bruker_opus, parse_nicolet_spa
 from src.harmonize import transmittance_to_absorbance
 from src.preprocess import (
     ALSBaselineCorrector,
     CO2RegionRemover,
     SNVTransformer,
+    SavitzkyGolayTransformer,
     VectorNormalizer,
+    remove_co2_region,
+    rubberband_baseline,
 )
 from src.utils import get_project_root, load_config
 
 
 UNSUPPORTED_BINARY_EXTS = {
     ".jws",
-    ".spa",
     ".sp",
     ".spc",
-    ".opus",
-    ".0",
-    ".1",
-    ".2",
     ".pdf",
     ".png",
     ".jpg",
     ".jpeg",
     ".zip",
 }
+
+NATIVE_BINARY_EXTS = {".spa", ".0", ".1", ".2", ".opus"}
 
 BINARY_ERROR_MESSAGE_TR = (
     "Bu ikili cihaz formatı doğrudan okunamıyor; lütfen cihaz yazılımından "
@@ -829,6 +830,18 @@ def parse_generic_xy(
             raise (last_err or SpectrumParseError("Excel dosyasında geçerli X–Y veri sütunu bulunamadı."))
         _, x_raw, y_raw, metadata, chosen_sheet = best
         fmt = f"excel ({ext})"
+    elif ext == ".spa":
+        try:
+            x_raw, y_raw, metadata = parse_nicolet_spa(file_bytes, filename)
+        except BinarySpectrumError as exc:
+            raise UnsupportedSpectrumFormatError(str(exc)) from exc
+        fmt = "thermo-spa (.spa)"
+    elif ext in {".0", ".1", ".2", ".opus"}:
+        try:
+            x_raw, y_raw, metadata = parse_bruker_opus(file_bytes, filename)
+        except BinarySpectrumError as exc:
+            raise UnsupportedSpectrumFormatError(str(exc)) from exc
+        fmt = f"bruker-opus ({ext})"
     elif ext in {".dx", ".jdx"}:
         x_raw, y_raw, metadata = _parse_jcamp_bytes(file_bytes)
         fmt = f"jcamp-dx ({ext})"
@@ -890,6 +903,20 @@ def parse_uploaded_spectrum(
             file_bytes, ext, sheet_name=sheet_name
         )
         fmt = f"excel ({ext})"
+    elif ext == ".spa":
+        try:
+            wn_raw, y_raw, metadata = parse_nicolet_spa(file_bytes, filename)
+        except BinarySpectrumError as exc:
+            raise UnsupportedSpectrumFormatError(str(exc)) from exc
+        fmt = "thermo-spa (.spa)"
+        chosen_sheet, repair_note = None, None
+    elif ext in {".0", ".1", ".2", ".opus"}:
+        try:
+            wn_raw, y_raw, metadata = parse_bruker_opus(file_bytes, filename)
+        except BinarySpectrumError as exc:
+            raise UnsupportedSpectrumFormatError(str(exc)) from exc
+        fmt = f"bruker-opus ({ext})"
+        chosen_sheet, repair_note = None, None
     elif ext in {".dx", ".jdx"}:
         wn_raw, y_raw, metadata = _parse_jcamp_bytes(file_bytes)
         fmt = f"jcamp-dx ({ext})"
@@ -934,6 +961,30 @@ def parse_uploaded_spectrum(
         sheet_name=chosen_sheet,
         repair_note=repair_note,
     )
+
+
+def compute_snr_diagnostics(als_1d: np.ndarray) -> dict[str, Any]:
+    """Compute MAD-based high-frequency SNR and Turkish quality classification."""
+    arr = np.asarray(als_1d, dtype=np.float64)
+    if len(arr) < 10:
+        return {"snr": 0.0, "snr_quality": "Düşük", "snr_warning": "Spektrum noktası yetersiz."}
+    sig_amp = max(float(np.percentile(arr, 99.5) - np.percentile(arr, 5.0)), 0.0)
+    diff2 = np.diff(arr, n=2)
+    med = float(np.median(diff2))
+    noise_mad = float(np.median(np.abs(diff2 - med))) / (0.6745 * np.sqrt(6.0))
+    snr = round(float(sig_amp / max(noise_mad, 1e-5)), 1)
+    if snr >= 50.0:
+        return {"snr": snr, "snr_quality": "Yüksek", "snr_warning": None}
+    if snr >= 20.0:
+        return {"snr": snr, "snr_quality": "Orta", "snr_warning": None}
+    return {
+        "snr": snr,
+        "snr_quality": "Düşük",
+        "snr_warning": (
+            f"Sinyal-gürültü oranı düşük (SNR = {snr}); zayıf parmak izi bantları "
+            "ve referans eşleşmeleri dikkatli yorumlanmalıdır."
+        ),
+    }
 
 
 def _strength_label(rel_pct: float, is_edge: bool = False) -> str:
@@ -1249,7 +1300,10 @@ class FTIRAnalyzer:
 
         npz = np.load(m_dir / "reference_library.npz")
         self.wn_axis: np.ndarray = npz["wn_axis"].astype(np.float64)
-        self.X_ref_unit: np.ndarray = npz["X_ref_unit"].astype(np.float32)
+        self.X_ref_unit: np.ndarray = npz["X_ref_unit"]
+        self.X_ref_deriv1_unit: np.ndarray | None = (
+            npz["X_ref_deriv1_unit"] if "X_ref_deriv1_unit" in npz else None
+        )
 
         with (m_dir / "reference_meta.json").open("r", encoding="utf-8") as fh:
             self.meta_payload = json.load(fh)
@@ -1274,26 +1328,75 @@ class FTIRAnalyzer:
             lam=self.als_lam, p=self.als_p, n_iter=self.als_iter
         ).fit(np.zeros((1, len(self.wn_axis))))
         self._snv = SNVTransformer().fit(np.zeros((1, len(self.wn_axis))))
+        self._sg1 = SavitzkyGolayTransformer(
+            window_length=int(prep_cfg["savgol"]["window_length_ftir_default"]),
+            polyorder=int(prep_cfg["savgol"]["polyorder"]),
+            deriv=1,
+            delta=float(self.cfg["open_ftir"]["grid_step_cm1"]),
+        ).fit(np.zeros((1, len(self.wn_axis))))
 
     def _preprocess_for_display(
-        self, wn_asc: np.ndarray, abs_asc: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Interpolate onto native ~4 cm^-1 range and apply CO2 + ALS without clipping 400 cm^-1."""
+        self,
+        wn_asc: np.ndarray,
+        abs_asc: np.ndarray,
+        baseline_method: str = "als",
+        als_lam: float = 100000.0,
+        flatten_atr_diamond: bool = False,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Interpolate onto native ~4 cm^-1 range and apply optional ATR diamond flatten, CO2 & baseline."""
         disp_wn = _build_native_display_grid(wn_asc, step=4.0)
         disp_raw = np.interp(disp_wn, wn_asc, abs_asc)[None, :]
+        work = disp_raw
+        if flatten_atr_diamond:
+            work, _ = remove_co2_region(
+                work, disp_wn, low=1900.0, high=2300.0, method="interpolate", x_unit="cm^-1"
+            )
         disp_co2 = CO2RegionRemover(
             x_axis=disp_wn, low=self.co2_low, high=self.co2_high, x_unit="cm^-1"
-        ).fit_transform(disp_raw)
-        disp_als = ALSBaselineCorrector(
-            lam=self.als_lam, p=self.als_p, n_iter=self.als_iter
-        ).fit_transform(disp_co2)
-        return disp_wn, disp_raw[0], disp_als[0]
+        ).fit_transform(work)
+        if baseline_method == "rubberband":
+            disp_base = rubberband_baseline(disp_wn, disp_co2[0])
+        else:
+            disp_base = (
+                ALSBaselineCorrector(lam=float(als_lam), p=self.als_p, n_iter=self.als_iter)
+                .fit(disp_co2)
+                .estimate_baselines(disp_co2)[0]
+            )
+        disp_als = disp_co2[0] - disp_base
+        return disp_wn, disp_raw[0], disp_als, disp_base
 
-    def _find_top_dedup_matches(self, snv_1d: np.ndarray, top_k: int = 3) -> list[dict[str, Any]]:
-        """Find top-k distinct mineral/material matches by cosine similarity on ALS+SNV."""
+    def _find_top_dedup_matches(
+        self,
+        snv_1d: np.ndarray,
+        deriv1_snv_1d: np.ndarray | None = None,
+        top_k: int = 3,
+        search_mode: str = "hybrid",
+    ) -> list[dict[str, Any]]:
+        """Find top-k distinct mineral/material matches via als_snv, deriv1, or 60/40 hybrid search."""
+        mode_key = (search_mode or "hybrid").strip().lower()
+        if mode_key not in {"als_snv", "deriv1", "hybrid"}:
+            raise ValueError(
+                f"Geçersiz arama modu: '{search_mode}'. Desteklenenler: 'als_snv', 'deriv1', 'hybrid'."
+            )
+
         q_norm = float(np.linalg.norm(snv_1d, ord=2))
         q_unit = (snv_1d / max(q_norm, 1e-12)).astype(np.float32)
-        sims = self.X_ref_unit @ q_unit
+        sim_als = self.X_ref_unit.astype(np.float32) @ q_unit
+
+        if self.X_ref_deriv1_unit is not None and deriv1_snv_1d is not None:
+            d1_norm = float(np.linalg.norm(deriv1_snv_1d, ord=2))
+            q_d1_unit = (deriv1_snv_1d / max(d1_norm, 1e-12)).astype(np.float32)
+            sim_d1 = self.X_ref_deriv1_unit.astype(np.float32) @ q_d1_unit
+        else:
+            sim_d1 = sim_als
+
+        if mode_key == "als_snv":
+            sims = sim_als
+        elif mode_key == "deriv1":
+            sims = sim_d1
+        else:
+            sims = 0.60 * sim_als + 0.40 * sim_d1
+
         sorted_idx = np.argsort(sims)[::-1]
 
         top_matches: list[dict[str, Any]] = []
@@ -1309,6 +1412,9 @@ class FTIRAnalyzer:
                     "rank": len(top_matches) + 1,
                     "ref_index": int(r_idx),
                     "similarity": round(float(sims[r_idx]), 4),
+                    "similarity_als_snv": round(float(sim_als[r_idx]), 4),
+                    "similarity_deriv1": round(float(sim_d1[r_idx]), 4),
+                    "search_mode": mode_key,
                     "id": rec["id"],
                     "sample_id": rec["sample_id"],
                     "label": rec["label"],
@@ -1352,10 +1458,45 @@ class FTIRAnalyzer:
         ood_threshold: float = 0.70,
         sheet_name: str | None = None,
         peak_sensitivity: str = "medium",
+        baseline_method: str = "als",
+        als_lam: float = 100000.0,
+        flatten_atr_diamond: bool = False,
+        cut_min_cm1: float | None = None,
+        cut_max_cm1: float | None = None,
+        search_mode: str = "hybrid",
     ) -> dict[str, Any]:
-        """Parse uploaded bytes, preserve native range for display/peaks, and run ML + OOD."""
+        """Parse uploaded bytes, apply configurable preprocessing, and run ML + hybrid reference search."""
+        base_key = (baseline_method or "als").strip().lower()
+        if base_key not in {"als", "rubberband"}:
+            raise ValueError(f"Geçersiz taban yöntemi: '{baseline_method}'. 'als' veya 'rubberband' seçin.")
+        lam_val = float(als_lam)
+        if not (1e2 <= lam_val <= 1e8):
+            raise ValueError(f"ALS lambda değeri 1e2–1e8 arasında olmalıdır (gelen: {als_lam}).")
+        mode_key = (search_mode or "hybrid").strip().lower()
+        if mode_key not in {"als_snv", "deriv1", "hybrid"}:
+            raise ValueError(f"Geçersiz arama modu: '{search_mode}'. 'als_snv', 'deriv1' veya 'hybrid' seçin.")
+
         parsed = parse_uploaded_spectrum(file_bytes, filename, sheet_name=sheet_name)
-        x_min, x_max = float(parsed.wavenumbers.min()), float(parsed.wavenumbers.max())
+        proc_wn = parsed.wavenumbers
+        proc_abs = parsed.absorbance
+        applied_cut: list[float] | None = None
+
+        if cut_min_cm1 is not None or cut_max_cm1 is not None:
+            c_lo = float(cut_min_cm1) if cut_min_cm1 is not None else float(proc_wn.min())
+            c_hi = float(cut_max_cm1) if cut_max_cm1 is not None else float(proc_wn.max())
+            lo_w, hi_w = min(c_lo, c_hi), max(c_lo, c_hi)
+            if hi_w - lo_w < 100.0:
+                raise ValueError("Kırpılmış dalga sayısı aralığı en az 100 cm⁻¹ olmalıdır.")
+            cmask = (proc_wn >= lo_w) & (proc_wn <= hi_w)
+            if int(np.sum(cmask)) < 20:
+                raise SpectrumParseError(
+                    f"Belirtilen kırpma aralığında ({lo_w:.0f}–{hi_w:.0f} cm⁻¹) yeterli nokta bulunamadı."
+                )
+            proc_wn = proc_wn[cmask]
+            proc_abs = proc_abs[cmask]
+            applied_cut = [round(float(proc_wn[0]), 2), round(float(proc_wn[-1]), 2)]
+
+        x_min, x_max = float(proc_wn.min()), float(proc_wn.max())
 
         coverage_warning = None
         if x_min > float(self.wn_axis[0]) or x_max < float(self.wn_axis[-1]):
@@ -1366,8 +1507,12 @@ class FTIRAnalyzer:
             )
 
         # 1. Native display range (preserves e.g. 399.2 cm^-1 Zn-O band without clipping)
-        disp_wn, disp_raw, disp_als = self._preprocess_for_display(
-            parsed.wavenumbers, parsed.absorbance
+        disp_wn, disp_raw, disp_als, disp_base = self._preprocess_for_display(
+            proc_wn,
+            proc_abs,
+            baseline_method=base_key,
+            als_lam=lam_val,
+            flatten_atr_diamond=bool(flatten_atr_diamond),
         )
         disp_trans = _abs_to_transmittance_pct(disp_raw)
         peaks, broad_bands = _extract_peaks(
@@ -1389,7 +1534,7 @@ class FTIRAnalyzer:
         else:
             second_deriv = np.zeros_like(disp_als)
 
-        # Deterministic moisture & CO2 diagnostics on native spectrum
+        # Deterministic moisture, CO2, and SNR diagnostics on native spectrum
         co2_mask = (disp_wn >= self.co2_low) & (disp_wn <= self.co2_high)
         has_co2_band = False
         co2_prom = 0.0
@@ -1406,6 +1551,7 @@ class FTIRAnalyzer:
                 raw_span = max(float(np.ptp(disp_raw)), 1e-6)
                 has_co2_band = co2_prom >= max(0.015, 0.03 * raw_span)
 
+        snr_diag = compute_snr_diagnostics(disp_als)
         main_peak = max(peaks, key=lambda p: p["relative_strength_pct"], default=None)
         diagnostics = {
             "n_peaks": len(peaks),
@@ -1414,14 +1560,22 @@ class FTIRAnalyzer:
             "moisture_peak_cm1": broad_bands[0]["wavenumber_cm1"] if broad_bands else None,
             "has_co2_band": has_co2_band,
             "co2_prominence": round(co2_prom, 4),
+            "snr": snr_diag["snr"],
+            "snr_quality": snr_diag["snr_quality"],
+            "snr_warning": snr_diag["snr_warning"],
         }
 
-        # 2. Harmonized 452-3800 cm^-1 grid for ML models & cosine library search
-        y_grid = np.interp(self.wn_axis, parsed.wavenumbers, parsed.absorbance)[None, :]
+        # 2. Harmonized 452-3800 cm^-1 grid for ML models & dual cosine library search
+        y_grid = np.interp(self.wn_axis, proc_wn, proc_abs)[None, :]
+        if flatten_atr_diamond:
+            y_grid, _ = remove_co2_region(
+                y_grid, self.wn_axis, low=1900.0, high=2300.0, method="interpolate", x_unit="cm^-1"
+            )
         y_co2 = self._co2.transform(y_grid)
         y_als_grid = self._als.transform(y_co2)
         y_als_snv = self._snv.transform(y_als_grid)
         snv_1d = y_als_snv[0]
+        deriv1_snv_1d = self._snv.transform(self._sg1.transform(y_als_grid))[0]
 
         super_probs_arr = self.pipe_super.predict_proba(y_grid)[0]
         super_classes = [str(c) for c in self.pipe_super.classes_]
@@ -1439,7 +1593,9 @@ class FTIRAnalyzer:
         }
         inorg_pred = inorg_classes[int(np.argmax(inorg_probs_arr))]
 
-        top_matches = self._find_top_dedup_matches(snv_1d, top_k=3)
+        top_matches = self._find_top_dedup_matches(
+            snv_1d, deriv1_snv_1d=deriv1_snv_1d, top_k=3, search_mode=mode_key
+        )
 
         # Class conflict check between Model 2 and Top-1 library match
         top1_class = top_matches[0]["chem_class"] if top_matches else None
@@ -1481,14 +1637,24 @@ class FTIRAnalyzer:
                 "sheet_name": parsed.sheet_name,
                 "repair_note": parsed.repair_note,
             },
+            "preprocessing": {
+                "baseline_method": base_key,
+                "als_lam": lam_val,
+                "flatten_atr_diamond": bool(flatten_atr_diamond),
+                "cut_range_cm1": applied_cut,
+                "search_mode": mode_key,
+                "peak_sensitivity": (peak_sensitivity or "medium").strip().lower(),
+            },
             "spectrum": {
                 "wavenumbers_cm1": np.round(disp_wn[::-1], 2).tolist(),
                 "raw_absorbance": np.round(disp_raw[::-1], 5).tolist(),
                 "raw_transmittance_pct": np.round(disp_trans[::-1], 2).tolist(),
+                "baseline": np.round(disp_base[::-1], 5).tolist(),
                 "als_corrected": np.round(disp_als[::-1], 5).tolist(),
                 "second_derivative": np.round(second_deriv[::-1], 6).tolist(),
                 "grid_wavenumbers_cm1": np.round(self.wn_axis[::-1], 2).tolist(),
                 "als_snv": np.round(snv_1d[::-1], 5).tolist(),
+                "deriv1_snv": np.round(deriv1_snv_1d[::-1], 5).tolist(),
             },
             "peaks": peaks,
             "broad_bands": broad_bands,

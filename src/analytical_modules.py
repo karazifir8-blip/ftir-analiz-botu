@@ -18,6 +18,7 @@ from src.inference import (
     parse_generic_xy,
 )
 from src.preprocess import ALSBaselineCorrector
+from src.xrd_reference import match_xrd_phases
 
 
 XRD_ANODE_WAVELENGTHS_A: dict[str, float] = {
@@ -305,6 +306,13 @@ def analyze_xrd_bytes(
         if peaks
         else None
     )
+    phase_matches = match_xrd_phases(
+        observed_peaks=peaks,
+        wavelength_angstrom=lam_a,
+        two_theta_range=(x_min, x_max),
+        d_tol=0.04,
+        top_k=5,
+    )
 
     return {
         "analysis_type": "xrd",
@@ -325,11 +333,14 @@ def analyze_xrd_bytes(
             "baseline": np.round(baseline, 3).tolist(),
         },
         "peaks": peaks,
+        "phase_matches": phase_matches,
         "summary": {
             "n_peaks": len(peaks),
             "strongest_peak_2theta": strongest["two_theta_deg"] if strongest else None,
             "mean_crystallite_nm": mean_d,
             "crystallinity_index_pct": round(cryst_pct, 1),
+            "top_phase_match": phase_matches[0]["phase_name"] if phase_matches else None,
+            "top_phase_score": phase_matches[0]["score"] if phase_matches else None,
             "anode": anode_clean,
             "wavelength_angstrom": lam_a,
         },

@@ -26,6 +26,12 @@ from src.analytical_modules import (
     analyze_uvvis_bytes,
     analyze_xrd_bytes,
 )
+from src.ftir_advanced import (
+    analyze_ftir_batch_pca,
+    compute_ftir_band_ratio,
+    deconvolve_ftir_region,
+    subtract_ftir_spectra,
+)
 from src.inference import (
     FTIRAnalyzer,
     SpectrumParseError,
@@ -35,6 +41,7 @@ from src.inference import (
 
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
+MAX_BATCH_TOTAL_BYTES = 15 * 1024 * 1024  # 15 MB batch cap
 GEMINI_RATE_LIMIT_PER_MIN = 15
 GEMINI_RATE_WINDOW_SEC = 60.0
 GEMINI_TIMEOUT_SECONDS = 25.0
@@ -84,6 +91,7 @@ RAW_ARRAY_KEYS = {
     "raw_transmittance_pct",
     "als_corrected",
     "als_snv",
+    "deriv1_snv",
     "als_l2",
     "wavenumbers_cm1",
     "grid_wavenumbers_cm1",
@@ -105,6 +113,22 @@ RAW_ARRAY_KEYS = {
     "retention_time",
     "signal_raw",
     "signal_corrected",
+    "x_fit",
+    "y_observed",
+    "y_total_fit",
+    "y_residual",
+    "curve",
+    "polygon_x",
+    "polygon_y_top",
+    "polygon_y_base",
+    "spec_a",
+    "spec_b",
+    "diff",
+    "pc1_loading",
+    "pc2_loading",
+    "stick_2theta",
+    "stick_intensity",
+    "stick_hkl",
 }
 
 AUDIENCE_PROFILES: dict[str, dict[str, str]] = {
@@ -212,8 +236,9 @@ GEMINI_CHAT_SYSTEM_PROMPT = (
 
 GEMINI_ANALYTICAL_SYSTEM_PROMPT = (
     "Sen kıdemli bir enstrümantal analiz ve malzeme karakterizasyonu uzmanısın. Sana UV-Vis (Tauc bant aralığı), "
-    "XRD (Bragg d-aralığı ve Debye–Scherrer kristalit boyutu), TGA/DSC (termal bozunma/faz geçişi) veya "
-    "HPLC/GC (pik alanı %, teorik plaka N, ayırma gücü R_s) modülünün hesapladığı doğrulanmış özet bulgular "
+    "XRD (Bragg d-aralığı, Debye–Scherrer kristalit boyutu ve aday kristal faz eşleşmeleri), TGA/DSC (termal "
+    "bozunma/faz geçişi), HPLC/GC (pik alanı %, teorik plaka N, ayırma gücü R_s) veya Toplu FTIR PCA (skorlar, "
+    "açıklanan varyans %, SNR kalitesi ve aykırı numuneler) modülünün hesapladığı doğrulanmış özet bulgular "
     "verilecektir.\n\n"
     "GÖREV: Bu sayısal kanıtları kullanıcının numune notu ve hedef okuyucu seviyesiyle birleştirip mutlaka "
     "aşağıdaki 4 numaralı Markdown başlığını eksiksiz kullanarak Türkçe bilimsel yorum yaz:\n"
@@ -234,6 +259,28 @@ GEMINI_ANALYTICAL_SYSTEM_PROMPT = (
     "- Sadece verilen doğrulanmış pik ve özet değerlere dayan.\n"
     + CLEAN_FORMATTING_RULE
 )
+
+
+class DeconvolveRequest(BaseModel):
+    """Payload for regional FTIR curve deconvolution."""
+
+    wavenumbers: list[float] = Field(..., min_length=12)
+    intensities: list[float] = Field(..., min_length=12)
+    wn_min: float
+    wn_max: float
+    n_components: str | int = "auto"
+    profile: str = "gaussian"
+
+
+class BandRatioRequest(BaseModel):
+    """Payload for FTIR band area integration & index ratio."""
+
+    wavenumbers: list[float] = Field(..., min_length=12)
+    intensities: list[float] = Field(..., min_length=12)
+    a_min: float
+    a_max: float
+    b_min: float
+    b_max: float
 
 
 class ChatTurn(BaseModel):
@@ -406,6 +453,8 @@ def _build_analyze_grounded_payload(
         },
         "peaks_cm1": analysis["peaks"],
         "broad_bands_3100_3650_cm1": analysis.get("broad_bands", []),
+        "diagnostics": analysis.get("diagnostics", {}),
+        "preprocessing": analysis.get("preprocessing", {}),
         "ml_predictions": analysis["predictions"],
         "class_conflict": analysis.get("class_conflict", {"has_conflict": False}),
         "top_3_library_matches": analysis["top_matches"],
@@ -678,6 +727,12 @@ def create_app() -> FastAPI:
         audience_mode: str = Form("student"),
         sheet_name: str | None = Form(None),
         peak_sensitivity: str = Form("medium"),
+        baseline_method: str = Form("als"),
+        als_lam: float = Form(100000.0),
+        flatten_atr_diamond: bool = Form(False),
+        cut_min_cm1: float | None = Form(None),
+        cut_max_cm1: float | None = Form(None),
+        search_mode: str = Form("hybrid"),
     ) -> dict[str, Any]:
         normalized_mode = _normalize_audience_mode(audience_mode)
         clean_sheet = (sheet_name or "").strip() or None
@@ -697,6 +752,12 @@ def create_app() -> FastAPI:
                 filename=file.filename or "spectrum.txt",
                 sheet_name=clean_sheet,
                 peak_sensitivity=peak_sensitivity,
+                baseline_method=baseline_method,
+                als_lam=als_lam,
+                flatten_atr_diamond=flatten_atr_diamond,
+                cut_min_cm1=cut_min_cm1,
+                cut_max_cm1=cut_max_cm1,
+                search_mode=search_mode,
             )
         except (UnsupportedSpectrumFormatError, SpectrumParseError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -787,6 +848,113 @@ def create_app() -> FastAPI:
                 filename=file.filename or "data.txt",
                 **runner_kwargs,
             )
+        except (UnsupportedSpectrumFormatError, SpectrumParseError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        result["sample_note"] = sample_note.strip()
+        result["audience_mode"] = normalized_mode
+        result["ai_interpretation"] = _interpret_analytical_with_gemini(
+            result,
+            sample_note=sample_note,
+            audience_mode=normalized_mode,
+            use_ai=use_ai,
+        )
+        return result
+
+    @app.post("/analyze/ftir/deconvolve")
+    async def analyze_ftir_deconvolve(req: DeconvolveRequest) -> dict[str, Any]:
+        try:
+            return deconvolve_ftir_region(
+                wavenumbers=req.wavenumbers,
+                intensities=req.intensities,
+                wn_min=req.wn_min,
+                wn_max=req.wn_max,
+                n_components=req.n_components,
+                profile=req.profile,
+            )
+        except (SpectrumParseError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/analyze/ftir/band-ratio")
+    async def analyze_ftir_band_ratio(req: BandRatioRequest) -> dict[str, Any]:
+        try:
+            return compute_ftir_band_ratio(
+                wavenumbers=req.wavenumbers,
+                intensities=req.intensities,
+                a_min=req.a_min,
+                a_max=req.a_max,
+                b_min=req.b_min,
+                b_max=req.b_max,
+            )
+        except (SpectrumParseError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/analyze/ftir/subtract")
+    async def analyze_ftir_subtract(
+        file_a: UploadFile = File(...),
+        file_b: UploadFile = File(...),
+        factor_k: float = Form(1.0),
+        auto_optimize: bool = Form(False),
+        sheet_a: str | None = Form(None),
+        sheet_b: str | None = Form(None),
+        als_lam: float = Form(100000.0),
+    ) -> dict[str, Any]:
+        bytes_a = await file_a.read()
+        bytes_b = await file_b.read()
+        if len(bytes_a) > MAX_UPLOAD_BYTES or len(bytes_b) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Her dosya en fazla 5 MB olabilir.")
+        try:
+            return subtract_ftir_spectra(
+                file_a_bytes=bytes_a,
+                filename_a=file_a.filename or "sample_a.txt",
+                file_b_bytes=bytes_b,
+                filename_b=file_b.filename or "ref_b.txt",
+                factor_k=factor_k,
+                auto_optimize=auto_optimize,
+                sheet_a=(sheet_a or "").strip() or None,
+                sheet_b=(sheet_b or "").strip() or None,
+                als_lam=als_lam,
+            )
+        except (UnsupportedSpectrumFormatError, SpectrumParseError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/analyze/ftir/batch-pca")
+    async def analyze_ftir_batch_pca_endpoint(
+        request: Request,
+        files: list[UploadFile] = File(...),
+        sample_note: str = Form(""),
+        audience_mode: str = Form("student"),
+        use_ai: bool = Form(True),
+    ) -> dict[str, Any]:
+        normalized_mode = _normalize_audience_mode(audience_mode)
+        if not (4 <= len(files) <= 20):
+            raise HTTPException(
+                status_code=400,
+                detail="Toplu PCA analizi için 4 ile 20 arası spektrum dosyası yükleyin.",
+            )
+        file_items: list[tuple[str, bytes]] = []
+        total_bytes = 0
+        for idx, upload in enumerate(files, start=1):
+            content = await upload.read()
+            if len(content) > MAX_UPLOAD_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"'{upload.filename or f'Numune {idx}'}' dosyası 5 MB sınırını aşıyor.",
+                )
+            total_bytes += len(content)
+            if total_bytes > MAX_BATCH_TOTAL_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail="Toplu PCA yüklemesi toplam 15 MB sınırını aşıyor.",
+                )
+            file_items.append((upload.filename or f"sample_{idx}.txt", content))
+
+        if use_ai:
+            rate_limiter.check_and_record(_get_client_ip(request))
+
+        analyzer = get_analyzer()
+        try:
+            result = analyze_ftir_batch_pca(file_items, analyzer=analyzer)
         except (UnsupportedSpectrumFormatError, SpectrumParseError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

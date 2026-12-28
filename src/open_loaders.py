@@ -917,6 +917,7 @@ def load_nist_ir_dataset(nist_dir: Path) -> list[OpenSpectrumRecord]:
         seen_cas.add(cas_id)
         title = str(entry.get("title") or header.get("TITLE") or entry.get("name") or cas_id).strip()
         molform = header.get("MOLFORM", "").strip()
+        family_tag = str(entry.get("family", "")).strip()
         records.append(
             OpenSpectrumRecord(
                 record_id=f"nist_ir__{cas_id}",
@@ -930,7 +931,7 @@ def load_nist_ir_dataset(nist_dir: Path) -> list[OpenSpectrumRecord]:
                 y_unit=y_unit,
                 chemical_info=molform or state_str,
                 supplier_or_locality=header.get("ORIGIN", "NIST Chemistry WebBook"),
-                description=f"STATE={state_str}",
+                description=f"STATE={state_str}|NIST_FAMILY={family_tag}",
                 file_path=str(jdx_path),
             )
         )

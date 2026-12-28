@@ -13,6 +13,7 @@ from typing import Any, Literal
 import numpy as np
 from scipy import sparse
 from scipy.signal import savgol_filter
+from scipy.spatial import ConvexHull, QhullError
 from scipy.sparse.linalg import spsolve
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.model_selection import GroupKFold, StratifiedGroupKFold
@@ -60,6 +61,64 @@ def als_baseline(
         weights = np.where(y_arr > z, p, 1.0 - p)
 
     return z
+
+
+def rubberband_baseline(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Estimate lower-envelope rubberband baseline using ``scipy.spatial.ConvexHull``.
+
+    Sorts ascending along ``x`` if needed, traces the lower convex hull boundary from
+    ``x_min`` to ``x_max``, linearly interpolates, and preserves the input point order.
+    """
+    x_arr = np.asarray(x, dtype=np.float64)
+    y_arr = np.asarray(y, dtype=np.float64)
+    if x_arr.ndim != 1 or y_arr.ndim != 1 or x_arr.shape[0] != y_arr.shape[0]:
+        raise ValueError("x and y must be 1D arrays of equal length for rubberband_baseline.")
+    n = x_arr.shape[0]
+    if n < 3:
+        return y_arr.copy()
+
+    reversed_order = bool(x_arr[0] > x_arr[-1] or not np.all(np.diff(x_arr) >= 0))
+    if reversed_order:
+        order = np.argsort(x_arr, kind="mergesort")
+        x_s = x_arr[order]
+        y_s = y_arr[order]
+    else:
+        order = None
+        x_s = x_arr
+        y_s = y_arr
+
+    x_span = max(float(x_s[-1] - x_s[0]), 1e-12)
+    y_span = max(float(np.ptp(y_s)), 1e-12)
+    pts = np.column_stack([(x_s - x_s[0]) / x_span, (y_s - float(np.min(y_s))) / y_span])
+
+    try:
+        hull = ConvexHull(pts)
+        verts = hull.vertices
+        # Counter-clockwise traversal starting at leftmost vertex (0) walks the lower hull up to rightmost vertex
+        zero_matches = np.where(verts == 0)[0]
+        if len(zero_matches) == 0:
+            v_left = int(np.argmin(x_s[verts]))
+        else:
+            v_left = int(zero_matches[0])
+        rolled = np.roll(verts, -v_left)
+        right_pos = int(np.argmax(x_s[rolled]))
+        lower_idx = rolled[: right_pos + 1]
+        # Ensure strictly increasing X anchors for np.interp
+        keep_idx = [int(lower_idx[0])]
+        for vi in lower_idx[1:].tolist():
+            if x_s[vi] > x_s[keep_idx[-1]]:
+                keep_idx.append(int(vi))
+        if keep_idx[-1] != n - 1 and x_s[-1] > x_s[keep_idx[-1]]:
+            keep_idx.append(n - 1)
+        base_s = np.interp(x_s, x_s[keep_idx], y_s[keep_idx])
+    except (QhullError, ValueError):
+        base_s = np.interp(x_s, [x_s[0], x_s[-1]], [y_s[0], y_s[-1]])
+
+    if order is not None:
+        base_out = np.empty_like(base_s)
+        base_out[order] = base_s
+        return base_out
+    return base_s
 
 
 def snv(X: np.ndarray, eps: float = 1e-12) -> np.ndarray:

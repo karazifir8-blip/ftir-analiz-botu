@@ -149,6 +149,58 @@ NIST_CANDIDATE_FAMILIES: dict[str, list[str]] = {
         "uric acid", "adenine", "guanine", "cytosine", "thymine", "uracil",
         "methylparaben", "propylparaben", "saccharin",
     ],
+    "resins_monomers_adhesives": [
+        "bisphenol a diglycidyl ether", "epichlorohydrin", "cyanuric acid", "melamine",
+        "2,4-toluene diisocyanate", "4,4'-methylenediphenyl diisocyanate",
+        "hexamethylene diisocyanate", "isophorone diisocyanate", "phthalic anhydride",
+        "maleic anhydride", "succinic anhydride", "trimellitic anhydride",
+        "pyromellitic dianhydride", "methyl methacrylate", "ethyl methacrylate",
+        "butyl methacrylate", "2-hydroxyethyl methacrylate", "acrylamide",
+        "poly(methyl methacrylate)", "poly(vinyl acetate)", "poly(ethylene terephthalate)",
+        "polydimethylsiloxane", "octamethylcyclotetrasiloxane", "hexamethyldisilazane",
+        "allyl alcohol", "glycidyl methacrylate", "styrene oxide", "divinylbenzene",
+        "vinylidene chloride", "furfurylamine", "diethylene triamine",
+        "triethylenetetramine", "dimethylformamide", "glutaraldehyde",
+        "paraformaldehyde", "hexamethylenetetramine",
+    ],
+    "elastomers_additives": [
+        "isoprene", "chloroprene", "alpha-methylstyrene", "dicyclopentadiene",
+        "1,5-cyclooctadiene", "2-ethylhexyl acrylate", "calcium stearate",
+        "zinc stearate", "barium stearate", "erucamide", "oleamide",
+        "dioctyl phthalate", "bis(2-ethylhexyl) phthalate", "dioctyl adipate",
+        "dibutyl sebacate", "tributyl citrate", "triethyl citrate",
+        "tricresyl phosphate", "triphenyl phosphate", "tris(2-chloroethyl) phosphate",
+        "2,6-di-tert-butylphenol", "phenothiazine", "benzotriazole",
+        "2-mercaptobenzothiazole", "tetramethylthiuram disulfide", "azodicarbonamide",
+        "diphenylguanidine", "squalene", "octacosane", "eicosane", "triacontane",
+        "docosanoic acid", "12-hydroxystearic acid",
+    ],
+    "pharma_excipients_surfactants": [
+        "cellulose", "methyl cellulose", "carboxymethyl cellulose", "ethyl cellulose",
+        "hydroxypropyl cellulose", "starch", "amylose", "dextran", "pectin",
+        "alginic acid", "sodium alginate", "chitosan", "gelatin",
+        "polyethylene glycol", "polypropylene glycol", "polyvinylpyrrolidone",
+        "poly(vinyl alcohol)", "polysorbate 80", "sorbitan monostearate",
+        "sodium dodecyl sulfate", "cetyltrimethylammonium bromide",
+        "benzalkonium chloride", "cetyl alcohol", "stearyl alcohol",
+        "glycerol monostearate", "magnesium stearate", "trehalose",
+        "beta-cyclodextrin", "d-mannitol", "d-sorbitol", "alpha-lactose",
+        "carboxymethylcellulose sodium", "l-tartaric acid", "sodium lauryl sulfate",
+        "triethanolamine", "myristic acid",
+    ],
+    "lab_inorganics_salts": [
+        "zinc oxide", "titanium dioxide", "silicon dioxide", "calcium carbonate",
+        "barium sulfate", "magnesium oxide", "aluminum oxide", "iron(iii) oxide",
+        "copper(ii) oxide", "magnesium hydroxide", "calcium hydroxide",
+        "sodium carbonate", "sodium bicarbonate", "potassium carbonate",
+        "sodium sulfate", "potassium sulfate", "magnesium sulfate",
+        "calcium sulfate", "ammonium sulfate", "sodium nitrate",
+        "potassium nitrate", "ammonium nitrate", "ammonium chloride",
+        "potassium dihydrogen phosphate", "sodium phosphate", "calcium phosphate",
+        "sodium acetate", "potassium acetate", "sodium benzoate", "sodium citrate",
+        "boric acid", "sodium tetraborate", "potassium ferricyanide",
+        "potassium thiocyanate", "ammonium dihydrogen phosphate",
+    ],
 }
 
 CONDENSED_OK_TERMS = (
@@ -172,16 +224,22 @@ CONDENSED_OK_TERMS = (
 GAS_BAD_TERMS = ("gas", "vapor", "vapour", "no spectrum", "only scanned image")
 
 
-def _build_interleaved_nist_candidates() -> list[str]:
-    """Interleave NIST candidate names round-robin across functional groups."""
-    ordered: list[str] = []
+def _build_interleaved_nist_candidates() -> list[tuple[str, str]]:
+    """Interleave ``(family, name)`` pairs round-robin across functional & industrial families."""
+    ordered: list[tuple[str, str]] = []
     seen: set[str] = set()
-    families = list(NIST_CANDIDATE_FAMILIES.values())
-    for row in zip_longest(*families):
-        for name in row:
+    family_items = [
+        [(fam, name) for name in names]
+        for fam, names in NIST_CANDIDATE_FAMILIES.items()
+    ]
+    for row in zip_longest(*family_items):
+        for pair in row:
+            if pair is None:
+                continue
+            fam, name = pair
             if name and name.lower() not in seen:
                 seen.add(name.lower())
-                ordered.append(name)
+                ordered.append((fam, name))
     return ordered
 
 
@@ -526,13 +584,15 @@ def _nist_get_with_backoff(
 def _fetch_nist_condensed(
     client: httpx.Client,
     extra_dir: Path,
-    target_valid: int = 310,
-    delay_sec: float = 0.65,
+    target_valid: int = 480,
+    delay_sec: float = 0.50,
+    max_seconds: float = 480.0,
 ) -> dict[str, Any]:
-    """Politely fetch & cache ~300-500 condensed-phase organic JCAMP-DX spectra from NIST WebBook."""
+    """Politely fetch & cache condensed-phase NIST WebBook JCAMP-DX spectra with time budget."""
     nist_dir = extra_dir / "nist_ir"
     nist_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = nist_dir / "nist_manifest.json"
+    start_ts = time.monotonic()
 
     manifest: dict[str, dict[str, Any]] = {}
     if manifest_path.exists():
@@ -541,12 +601,30 @@ def _fetch_nist_condensed(
         except Exception:
             manifest = {}
 
+    name_to_family = {
+        nm.lower(): fam
+        for fam, names in NIST_CANDIDATE_FAMILIES.items()
+        for nm in names
+    }
+    for k_entry, val_entry in manifest.items():
+        if "family" not in val_entry and k_entry in name_to_family:
+            val_entry["family"] = name_to_family[k_entry]
+
     valid_records = {
         k: v
         for k, v in manifest.items()
         if v.get("status") == "ok" and v.get("file") and (nist_dir / v["file"]).exists()
     }
-    if len(valid_records) >= target_valid:
+    candidates = _build_interleaved_nist_candidates()
+    pending_candidates = [
+        (fam, name)
+        for fam, name in candidates
+        if not (
+            manifest.get(name.lower(), {}).get("status") in {"ok", "no_condensed_ir", "jcamp_rejected"}
+        )
+    ]
+    if len(valid_records) >= target_valid or not pending_candidates:
+        manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
         return {
             "status": "ok_cached",
             "url": "https://webbook.nist.gov/chemistry/",
@@ -554,21 +632,20 @@ def _fetch_nist_condensed(
             "n_checked": len(manifest),
         }
 
-    candidates = _build_interleaved_nist_candidates()
     seen_cas = {v["cas_id"] for v in valid_records.values() if v.get("cas_id")}
-
     link_re = re.compile(
         r'ID=(C\d+)(?:&amp;|&)Units=SI(?:&amp;|&)Type=IR-SPEC(?:&amp;|&)Index=(\d+)',
         re.I,
     )
+    budget_reached = False
 
-    for idx_c, name in enumerate(candidates):
+    for idx_c, (family_name, name) in enumerate(pending_candidates):
         if len(valid_records) >= target_valid:
             break
+        if (time.monotonic() - start_ts) >= max_seconds:
+            budget_reached = True
+            break
         key = name.lower()
-        existing_entry = manifest.get(key)
-        if existing_entry and existing_entry.get("status") in {"ok", "no_condensed_ir", "jcamp_rejected"}:
-            continue
 
         try:
             q = urllib.parse.quote_plus(name)
@@ -600,13 +677,16 @@ def _fetch_nist_condensed(
                 scored_hits.append((score, cas_id, spec_idx))
 
         if not scored_hits:
-            manifest[key] = {"status": "no_condensed_ir", "name": name, "title": page_title}
+            manifest[key] = {"status": "no_condensed_ir", "name": name, "family": family_name, "title": page_title}
             continue
 
         scored_hits.sort(key=lambda t: t[0], reverse=True)
         chosen: dict[str, Any] | None = None
         saw_rate_limit = False
         for _score, cas_id, spec_idx in scored_hits[:2]:
+            if (time.monotonic() - start_ts) >= max_seconds:
+                budget_reached = True
+                break
             try:
                 jr = _nist_get_with_backoff(
                     client,
@@ -628,6 +708,7 @@ def _fetch_nist_condensed(
                 chosen = {
                     "status": "ok",
                     "name": name,
+                    "family": family_name,
                     "title": page_title,
                     "cas_id": cas_id,
                     "index": spec_idx,
@@ -642,24 +723,26 @@ def _fetch_nist_condensed(
 
         if chosen is not None:
             manifest[key] = chosen
-        elif not saw_rate_limit:
-            manifest[key] = {"status": "jcamp_rejected", "name": name, "title": page_title}
+        elif not saw_rate_limit and not budget_reached:
+            manifest[key] = {"status": "jcamp_rejected", "name": name, "family": family_name, "title": page_title}
 
-        if (idx_c + 1) % 15 == 0:
+        if (idx_c + 1) % 10 == 0:
             manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
 
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     return {
-        "status": "ok",
+        "status": "ok_partial_budget" if budget_reached else "ok",
         "url": "https://webbook.nist.gov/chemistry/",
         "n_valid": len(valid_records),
         "n_checked": len(manifest),
+        "elapsed_sec": round(time.monotonic() - start_ts, 1),
     }
 
 
 def fetch_all_extra_libraries(
     project_root: Path | None = None,
-    nist_target: int = 310,
+    nist_target: int = 480,
+    nist_max_seconds: float = 480.0,
 ) -> dict[str, Any]:
     """Download or check all open-access ATR-FTIR / condensed-IR libraries cleanly."""
     root = project_root or get_project_root()
@@ -844,7 +927,10 @@ def fetch_all_extra_libraries(
         # 8. NIST Chemistry WebBook (Condensed Phase Only)
         try:
             report["datasets"]["nist_ir"] = _fetch_nist_condensed(
-                client, extra_dir, target_valid=nist_target
+                client,
+                extra_dir,
+                target_valid=nist_target,
+                max_seconds=nist_max_seconds,
             )
         except Exception as exc:
             report["datasets"]["nist_ir"] = {

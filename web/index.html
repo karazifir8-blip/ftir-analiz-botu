@@ -10,23 +10,29 @@
     href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="styles.css?v=4.0" />
+  <link rel="stylesheet" href="styles.css?v=5.0" />
   <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" defer></script>
-  <script src="plot_engine.js?v=4.0" defer></script>
-  <script src="app.js?v=4.0" defer></script>
-  <script src="analytical.js?v=4.0" defer></script>
+  <script src="plot_engine.js?v=5.0" defer></script>
+  <script src="custom_library.js?v=5.0" defer></script>
+  <script src="ftir_workbench.js?v=5.0" defer></script>
+  <script src="app.js?v=5.0" defer></script>
+  <script src="analytical.js?v=5.0" defer></script>
 </head>
 <body>
   <header class="hero">
     <div class="container hero-inner">
       <div class="hero-copy">
         <div id="hero-ref-summary" class="eyebrow">Spektroskopi &amp; Kemometri Laboratuvarı</div>
-        <h1>Spektroskopi &amp; Analitik Karakterizasyon Platformu</h1>
+        <h1>Spektroskopi &amp; Analitik Karakterizasyon Çalışma Tezgahı</h1>
         <p class="subtitle">
-          FTIR, UV-Vis &amp; Tauc, XRD, TGA/DSC ve HPLC/GC analizleri; yayın kalitesinde grafik motoru ve bütüncül yapay zeka raporlama
+          FTIR (Dekonvolüsyon, Bant Oranı, Toplu PCA, .spa &amp; OPUS), UV-Vis &amp; Tauc, XRD Faz Tanıma, TGA/DSC ve HPLC/GC analizleri
         </p>
       </div>
       <div class="hero-actions no-print">
+        <button id="open-custom-lib-btn" class="custom-lib-header-btn" type="button" title="Tarayıcı içi özel kütüphanem">
+          <span>Özel Kütüphanem</span>
+          <span id="custom-lib-count-badge" class="lib-count-pill mono">0</span>
+        </button>
         <div id="api-status-badge" class="status-pill status-checking" aria-live="polite">
           <span class="status-dot"></span>
           <span id="api-status-text">Analiz Motoru Hazırlanıyor...</span>
@@ -51,33 +57,38 @@
   </header>
 
   <main class="container main-content">
-    <!-- 5'Lİ ANALİZ MODÜLÜ ÇUBUĞU -->
-    <nav class="module-nav no-print" role="tablist" aria-label="Analiz Modülleri">
-      <button type="button" class="module-pill active" data-module="ftir" role="tab" aria-selected="true">
-        FTIR Spektroskopisi
-      </button>
-      <button type="button" class="module-pill" data-module="uvvis" role="tab" aria-selected="false">
-        UV-Vis &amp; Tauc
-      </button>
-      <button type="button" class="module-pill" data-module="xrd" role="tab" aria-selected="false">
-        XRD Difraksiyon
-      </button>
-      <button type="button" class="module-pill" data-module="tga" role="tab" aria-selected="false">
-        TGA / DSC
-      </button>
-      <button type="button" class="module-pill" data-module="chromatography" role="tab" aria-selected="false">
-        HPLC / GC
-      </button>
-    </nav>
+    <!-- YAPIŞKAN 5'Lİ ANALİZ MODÜLÜ ÇUBUĞU -->
+    <div class="sticky-nav-shell no-print">
+      <nav class="module-nav" role="tablist" aria-label="Analiz Modülleri">
+        <button type="button" class="module-pill active" data-module="ftir" role="tab" aria-selected="true">
+          FTIR
+        </button>
+        <button type="button" class="module-pill" data-module="uvvis" role="tab" aria-selected="false">
+          UV-Vis &amp; Tauc
+        </button>
+        <button type="button" class="module-pill" data-module="xrd" role="tab" aria-selected="false">
+          XRD
+        </button>
+        <button type="button" class="module-pill" data-module="tga" role="tab" aria-selected="false">
+          TGA / DSC
+        </button>
+        <button type="button" class="module-pill" data-module="chromatography" role="tab" aria-selected="false">
+          HPLC / GC
+        </button>
+      </nav>
+    </div>
 
     <!-- ===================== MODÜL 1: FTIR SPEKTROSKOPİSİ ===================== -->
     <section id="module-ftir" class="module-panel">
       <nav class="mode-tabs no-print" role="tablist" aria-label="FTIR Analiz Modu">
         <button id="tab-single" type="button" class="tab-btn active" data-tab="single" role="tab" aria-selected="true">
-          Tekli Spektrum Analizi
+          Tekli Analiz
         </button>
         <button id="tab-compare" type="button" class="tab-btn" data-tab="compare" role="tab" aria-selected="false">
-          Çoklu Karşılaştırma (2–3 Numune)
+          Çoklu Kıyas &amp; Çıkarma (A − kB)
+        </button>
+        <button id="tab-batch" type="button" class="tab-btn" data-tab="batch" role="tab" aria-selected="false">
+          Toplu PCA (4–20 Numune)
         </button>
       </nav>
 
@@ -89,11 +100,11 @@
               <h2>1. Tekli FTIR Spektrumu Yükle</h2>
               <p class="meta-line">Cihaz çıktınızı sürükleyip bırakın veya bilgisayarınızdan seçin.</p>
             </div>
-            <span class="badge-muted">Desteklenen: .txt, .csv, .tsv, .asc, .dpt, .xlsx, .xls, .dx, .jdx</span>
+            <span class="badge-muted">Desteklenen: .spa, .0/.opus, .txt, .csv, .xlsx/.xls, .dx/.jdx, .asc, .dpt</span>
           </div>
 
           <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="FTIR spektrum dosyası yükle">
-            <input id="file-input" type="file" accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx" hidden />
+            <input id="file-input" type="file" accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx,.spa,.0,.1,.2,.opus" hidden />
             <div id="drop-empty-state" class="drop-empty-state">
               <div class="drop-svg-wrap" aria-hidden="true">
                 <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -103,7 +114,7 @@
                 </svg>
               </div>
               <p class="drop-title">Dosyanızı buraya sürükleyip bırakın veya bilgisayarınızdan seçin</p>
-              <p class="drop-hint">Çok sayfalı Excel, JASCO, Bruker, PerkinElmer ve JCAMP-DX dosyaları desteklenir.</p>
+              <p class="drop-hint">Thermo .spa, Bruker OPUS .0, çok sayfalı Excel, JASCO, PerkinElmer ve JCAMP-DX desteklenir.</p>
             </div>
             <div id="drop-file-card" class="file-preview-card hidden">
               <div class="file-ext-pill" id="selected-file-ext">TXT</div>
@@ -149,6 +160,49 @@
             </div>
           </div>
 
+          <details class="secondary-details preprocess-details">
+            <summary>Ön İşleme &amp; Arama Ayarları (Opsiyonel)</summary>
+            <div class="preprocess-grid">
+              <div class="field-group">
+                <label for="baseline-method">Taban Düzeltme Yöntemi</label>
+                <select id="baseline-method">
+                  <option value="als" selected>ALS (Asimetrik En Küçük Kareler)</option>
+                  <option value="rubberband">Rubberband (Alt Zarf)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="als-lam">ALS Düzgünlük (λ)</label>
+                <select id="als-lam">
+                  <option value="10000">Sıkı (10⁴)</option>
+                  <option value="100000" selected>Dengeli (10⁵)</option>
+                  <option value="1000000">Yumuşak (10⁶)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="search-mode">Kütüphane Eşleştirme Modu</label>
+                <select id="search-mode">
+                  <option value="hybrid" selected>Hibrit (ALS+SNV &amp; 1. Türev)</option>
+                  <option value="deriv1">1. Türev Odaklı</option>
+                  <option value="als_snv">ALS + SNV (Klasik)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="cut-min-cm1">Alt Sınır Kırp (cm⁻¹)</label>
+                <input id="cut-min-cm1" type="number" min="100" max="3800" step="10" placeholder="Örn: 500" />
+              </div>
+              <div class="field-group">
+                <label for="cut-max-cm1">Üst Sınır Kırp (cm⁻¹)</label>
+                <input id="cut-max-cm1" type="number" min="500" max="4500" step="10" placeholder="Örn: 4000" />
+              </div>
+              <div class="field-group checkbox-group">
+                <label class="checkbox-label" for="flatten-atr-diamond">
+                  <input id="flatten-atr-diamond" type="checkbox" />
+                  <span>Elmas ATR Bölgesini Düzleştir (1900–2300)</span>
+                </label>
+              </div>
+            </div>
+          </details>
+
           <div class="button-row">
             <button id="analyze-btn" class="btn btn-primary" type="button" disabled>Spektrumu Analiz Et</button>
           </div>
@@ -164,7 +218,7 @@
         </section>
 
         <div id="results-section" class="results-section hidden">
-          <section id="kpi-bar" class="kpi-grid" aria-label="Özet Analiz Göstergeleri">
+          <section id="kpi-bar" class="kpi-grid kpi-grid-5" aria-label="Özet Analiz Göstergeleri">
             <article class="kpi-card">
               <div class="kpi-label">Tahmini Kimyasal Aile</div>
               <div class="kpi-value" id="kpi-family-value">-</div>
@@ -179,6 +233,11 @@
               <div class="kpi-label">Tespit Edilen Pik</div>
               <div class="kpi-value mono" id="kpi-peaks-value">-</div>
               <div class="kpi-sub mono" id="kpi-peaks-sub">-</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">Sinyal Kalitesi (SNR)</div>
+              <div class="kpi-value mono" id="kpi-snr-value">-</div>
+              <div class="kpi-sub" id="kpi-snr-sub">-</div>
             </article>
             <article class="kpi-card">
               <div class="kpi-label">Nem / CO₂ Kontrolü</div>
@@ -214,6 +273,7 @@
               </div>
               <div class="toolbar-right">
                 <button id="toggle-ir-regions-btn" type="button" class="chip-btn" aria-pressed="false">IR Bölgeleri</button>
+                <button id="ftir-show-baseline-btn" type="button" class="chip-btn" aria-pressed="false">Taban Çizgisi</button>
                 <button id="ftir-invert-y-btn" type="button" class="chip-btn" aria-pressed="false">Baş Aşağı (Y Ters)</button>
                 <button id="ftir-manual-pin-btn" type="button" class="chip-btn" aria-pressed="false">Manuel Pik Ekle</button>
                 <button id="ftir-clear-pins-btn" type="button" class="chip-btn hidden">Pinleri Temizle</button>
@@ -221,12 +281,122 @@
                 <button id="ftir-pub-btn" type="button" class="chip-btn" aria-pressed="false">Yayın Modu</button>
                 <button id="download-plot-png-btn" type="button" class="chip-btn">PNG (3x)</button>
                 <button id="download-plot-svg-btn" type="button" class="chip-btn">SVG</button>
+                <button id="export-processed-xy-btn" type="button" class="chip-btn">İşlenmiş X–Y CSV</button>
+                <button id="save-to-custom-lib-btn" type="button" class="chip-btn chip-btn-accent">Kütüphaneme Kaydet</button>
               </div>
             </div>
 
             <div id="repair-note-banner" class="alert alert-info hidden"></div>
+            <div id="snr-warning-banner" class="alert alert-warning hidden"></div>
             <div id="coverage-warning-banner" class="alert alert-warning hidden"></div>
             <div id="spectrum-plot" class="plot-box"></div>
+          </section>
+
+          <!-- İLERİ SPEKTROSKOPİ ARAÇLARI ÇEKMECESİ -->
+          <section id="ftir-advanced-card" class="card no-print">
+            <div class="card-header">
+              <div>
+                <h2>İleri Spektroskopi Araçları</h2>
+                <p class="meta-line">Örtüşen omuzların eğri ayrıştırması veya yerel tabanlı pik alanı / indeks oranı hesabı.</p>
+              </div>
+              <div class="view-toggle" role="group" aria-label="İleri araç seçimi">
+                <button type="button" class="toggle-btn active" data-adv-tab="deconv">Pik Dekonvolüsyonu</button>
+                <button type="button" class="toggle-btn" data-adv-tab="ratio">Pik Alanı &amp; İndeks Oranı</button>
+              </div>
+            </div>
+
+            <div id="adv-pane-deconv">
+              <div class="adv-controls-grid">
+                <div class="field-group">
+                  <label for="deconv-wn-min">Başlangıç (cm⁻¹)</label>
+                  <input id="deconv-wn-min" type="number" value="1550" min="400" max="4000" step="5" />
+                </div>
+                <div class="field-group">
+                  <label for="deconv-wn-max">Bitiş (cm⁻¹)</label>
+                  <input id="deconv-wn-max" type="number" value="1800" min="400" max="4000" step="5" />
+                </div>
+                <div class="field-group">
+                  <label for="deconv-n-comp">Bileşen Sayısı</label>
+                  <select id="deconv-n-comp">
+                    <option value="auto" selected>Otomatik (2–5)</option>
+                    <option value="2">2 Bileşen</option>
+                    <option value="3">3 Bileşen</option>
+                    <option value="4">4 Bileşen</option>
+                    <option value="5">5 Bileşen</option>
+                    <option value="6">6 Bileşen</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="deconv-profile">Pik Profili</label>
+                  <select id="deconv-profile">
+                    <option value="gaussian" selected>Gaussian</option>
+                    <option value="lorentzian">Lorentzian</option>
+                    <option value="pseudo_voigt">Pseudo-Voigt</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label>&nbsp;</label>
+                  <button id="deconv-run-btn" type="button" class="btn btn-primary" style="width:100%">Bölgeyi Ayrıştır</button>
+                </div>
+              </div>
+              <div id="deconv-error" class="alert alert-error hidden"></div>
+              <div id="deconv-results-wrap" class="hidden" style="margin-top:16px">
+                <div class="mini-kpi-row">
+                  <span class="badge-muted">R² Uyum: <strong id="deconv-r2" class="mono">-</strong></span>
+                  <span class="badge-muted">nRMSE: <strong id="deconv-nrmse" class="mono">-</strong></span>
+                  <span class="badge-muted">Model: <strong id="deconv-comp-count">-</strong></span>
+                  <button id="deconv-csv-btn" type="button" class="btn btn-outline btn-sm">Dekonvolüsyon CSV İndir</button>
+                </div>
+                <div id="deconv-plot" class="plot-box plot-box-sm" style="margin-top:10px"></div>
+                <div class="table-wrap" style="margin-top:12px">
+                  <table>
+                    <thead><tr><th>Bileşen</th><th>Merkez (cm⁻¹)</th><th>Genlik</th><th>FWHM (cm⁻¹)</th><th>% Alan</th><th>Profil</th></tr></thead>
+                    <tbody id="deconv-table-body"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div id="adv-pane-ratio" class="hidden">
+              <div class="quick-prompts" style="margin-bottom:12px">
+                <button type="button" class="quick-prompt-btn" data-ratio-tpl="carbonyl">Karbonil İndeksi (1680–1780 / 2800–3000)</button>
+                <button type="button" class="quick-prompt-btn" data-ratio-tpl="hydroxyl">Hidroksil İndeksi (3100–3650 / 2800–3000)</button>
+                <button type="button" class="quick-prompt-btn" data-ratio-tpl="aromatic">Aromatik / Alifatik (1580–1630 / 2800–3000)</button>
+                <button type="button" class="quick-prompt-btn" data-ratio-tpl="sulfoxide">Sülfoksit İndeksi (980–1060 / 2800–3000)</button>
+              </div>
+              <div class="adv-controls-grid">
+                <div class="field-group">
+                  <label for="ratio-a-min">Bölge A Başlangıç</label>
+                  <input id="ratio-a-min" type="number" value="1680" step="5" />
+                </div>
+                <div class="field-group">
+                  <label for="ratio-a-max">Bölge A Bitiş</label>
+                  <input id="ratio-a-max" type="number" value="1780" step="5" />
+                </div>
+                <div class="field-group">
+                  <label for="ratio-b-min">Bölge B (Ref.) Başlangıç</label>
+                  <input id="ratio-b-min" type="number" value="2800" step="5" />
+                </div>
+                <div class="field-group">
+                  <label for="ratio-b-max">Bölge B (Ref.) Bitiş</label>
+                  <input id="ratio-b-max" type="number" value="3000" step="5" />
+                </div>
+                <div class="field-group">
+                  <label>&nbsp;</label>
+                  <button id="ratio-run-btn" type="button" class="btn btn-primary" style="width:100%">Alan &amp; Oran Hesapla</button>
+                </div>
+              </div>
+              <div id="ratio-error" class="alert alert-error hidden"></div>
+              <div id="ratio-results-wrap" class="hidden" style="margin-top:16px">
+                <div class="mini-kpi-row">
+                  <span class="badge-muted">Alan Oranı (A / B): <strong id="ratio-val-main" class="mono">-</strong></span>
+                  <span class="badge-muted">Pik Yükseklik Oranı: <strong id="ratio-peak-height" class="mono">-</strong></span>
+                  <span class="badge-muted">Alan A: <strong id="ratio-area-a" class="mono">-</strong></span>
+                  <span class="badge-muted">Alan B: <strong id="ratio-area-b" class="mono">-</strong></span>
+                </div>
+                <div id="ratio-plot" class="plot-box plot-box-sm" style="margin-top:10px"></div>
+              </div>
+            </div>
           </section>
 
           <div class="two-col-grid">
@@ -351,7 +521,7 @@
           </div>
 
           <div id="compare-drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="2 veya 3 spektrum dosyası seç">
-            <input id="compare-file-input" type="file" multiple accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx" hidden />
+            <input id="compare-file-input" type="file" multiple accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx,.spa,.0,.1,.2,.opus" hidden />
             <div class="drop-svg-wrap" aria-hidden="true">
               <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M6 28c6-14 12-14 18 0s12 14 18 0" />
@@ -440,6 +610,13 @@
               </div>
             </div>
 
+            <div id="subtract-controls-bar" class="subtract-bar hidden no-print">
+              <label for="subtract-k-slider">Çıkarma Katsayısı (A − k·B):</label>
+              <input id="subtract-k-slider" type="range" min="0.10" max="2.50" step="0.05" value="1.00" />
+              <span id="subtract-k-val" class="coord-readout mono">k = 1.00</span>
+              <button id="subtract-auto-btn" type="button" class="chip-btn">Otomatik k Optimize Et</button>
+            </div>
+
             <div id="compare-repair-banner" class="alert alert-info hidden"></div>
             <div id="compare-plot" class="plot-box"></div>
           </section>
@@ -467,6 +644,136 @@
             </div>
             <div id="compare-ai-content" class="ai-body"></div>
           </section>
+        </div>
+      </div>
+
+      <!-- TOPLU PCA (4-20 NUMUNE) -->
+      <div id="batch-pane" class="tab-pane hidden">
+        <section class="card upload-card">
+          <div class="card-header">
+            <div>
+              <h2>1. Toplu FTIR Yükle (4–20 Numune PCA)</h2>
+              <p class="meta-line">Kümeleme, aykırı ölçüm tespiti, PC1/PC2 yükleme spektrumları ve grup sinyal kalitesi.</p>
+            </div>
+            <span class="badge-muted">4–20 dosya • Maks. 15 MB toplam</span>
+          </div>
+
+          <div id="batch-drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="4 ile 20 arası FTIR spektrum dosyası seç">
+            <input id="batch-file-input" type="file" multiple accept=".txt,.csv,.tsv,.asc,.dpt,.xlsx,.xls,.dx,.jdx,.spa,.0,.1,.2,.opus" hidden />
+            <div class="drop-svg-wrap" aria-hidden="true">
+              <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="15" cy="18" r="4" /><circle cx="31" cy="16" r="4" /><circle cx="25" cy="31" r="4" />
+                <path d="M8 38h32" opacity="0.5" />
+              </svg>
+            </div>
+            <p class="drop-title">4 ila 20 spektrum dosyasını buraya sürükleyin veya seçin</p>
+            <p id="batch-selected-label" class="drop-hint">4 ila 20 spektrum seçin (en fazla 15 MB toplam).</p>
+          </div>
+
+          <div id="batch-file-chips" class="file-chips hidden"></div>
+
+          <div class="controls-grid v2-controls-grid">
+            <div class="field-group">
+              <label for="batch-sample-note">Numune Serisi / Deney Grubu Notu (Opsiyonel)</label>
+              <input id="batch-sample-note" type="text" placeholder="Örn: Farklı sürelerde UV ışınlanmış polimer filmler veya parti kalite taraması..." maxlength="300" />
+            </div>
+            <div class="field-group">
+              <label for="batch-audience-mode">Yorum Seviyesi</label>
+              <select id="batch-audience-mode">
+                <option value="student" selected>Kimya / Lisans Öğrencisi</option>
+                <option value="pharmacy">Eczacılık / Formülasyon</option>
+                <option value="academic">Akademik / Makale-Tez</option>
+              </select>
+            </div>
+            <div class="field-group checkbox-group">
+              <label class="checkbox-label" for="batch-use-ai">
+                <input id="batch-use-ai" type="checkbox" checked />
+                <span>Yapay Zeka Grup Raporu</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="button-row">
+            <button id="batch-run-btn" class="btn btn-primary" type="button" disabled>Toplu PCA Analizini Çalıştır</button>
+            <button id="batch-clear-btn" class="btn btn-outline" type="button">Seçimi Temizle</button>
+          </div>
+
+          <div id="batch-error-banner" class="alert alert-error hidden" role="alert"></div>
+          <div id="batch-loading-banner" class="loading-stepper hidden" aria-live="polite">
+            <div class="step-item active" data-step="1"><span class="step-dot"></span><span>Spektrumlar hizalanıyor</span></div>
+            <span class="step-arrow" aria-hidden="true">&rarr;</span>
+            <div class="step-item" data-step="2"><span class="step-dot"></span><span>ALS+SNV &amp; PCA hesaplanıyor</span></div>
+            <span class="step-arrow" aria-hidden="true">&rarr;</span>
+            <div class="step-item" data-step="3"><span class="step-dot"></span><span>Grup raporu hazırlanıyor</span></div>
+          </div>
+        </section>
+
+        <div id="batch-results-section" class="results-section hidden">
+          <section class="kpi-grid">
+            <article class="kpi-card"><div class="kpi-label">Seri Boyutu</div><div class="kpi-value mono" id="batch-kpi-1">-</div><div class="kpi-sub mono" id="batch-kpi-1-sub">-</div></article>
+            <article class="kpi-card"><div class="kpi-label">PC1 + PC2 Varyans</div><div class="kpi-value mono" id="batch-kpi-2">-</div><div class="kpi-sub mono" id="batch-kpi-2-sub">-</div></article>
+            <article class="kpi-card"><div class="kpi-label">Aykırı Numune</div><div class="kpi-value mono" id="batch-kpi-3">-</div><div class="kpi-sub" id="batch-kpi-3-sub">-</div></article>
+            <article class="kpi-card"><div class="kpi-label">Grup Sinyal Kalitesi</div><div class="kpi-value mono" id="batch-kpi-4">-</div><div class="kpi-sub" id="batch-kpi-4-sub">-</div></article>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <h2>2. PCA Skor &amp; Yükleme Grafikleri</h2>
+              <div class="header-actions no-print">
+                <button id="batch-grid-btn" type="button" class="chip-btn active" aria-pressed="true">Izgara</button>
+                <button id="batch-pub-btn" type="button" class="chip-btn" aria-pressed="false">Yayın Modu</button>
+                <button id="batch-print-btn" type="button" class="btn btn-outline btn-sm">PDF / Yazdır</button>
+              </div>
+            </div>
+            <div class="two-col-grid">
+              <div>
+                <div class="mini-kpi-row no-print" style="margin-bottom:6px">
+                  <strong>Skor Grafiği (PC1 vs PC2)</strong>
+                  <div class="header-actions">
+                    <button id="batch-scores-png-btn" type="button" class="chip-btn">PNG</button>
+                    <button id="batch-scores-svg-btn" type="button" class="chip-btn">SVG</button>
+                  </div>
+                </div>
+                <div id="batch-scores-plot" class="plot-box plot-box-sm"></div>
+              </div>
+              <div>
+                <div class="mini-kpi-row no-print" style="margin-bottom:6px">
+                  <strong>Yükleme Spektrumu (PC1 / PC2)</strong>
+                  <div class="header-actions">
+                    <button id="batch-loadings-png-btn" type="button" class="chip-btn">PNG</button>
+                    <button id="batch-loadings-svg-btn" type="button" class="chip-btn">SVG</button>
+                  </div>
+                </div>
+                <div id="batch-loadings-plot" class="plot-box plot-box-sm"></div>
+              </div>
+            </div>
+          </section>
+
+          <div class="two-col-grid">
+            <section class="card">
+              <div class="card-header">
+                <h2>3. Numune PCA &amp; SNR Tablosu</h2>
+                <button id="batch-csv-btn" class="btn btn-outline btn-sm no-print" type="button">CSV İndir</button>
+              </div>
+              <div class="table-wrap peaks-scroll">
+                <table>
+                  <thead><tr><th>#</th><th>Dosya</th><th>PC1</th><th>PC2</th><th>SNR</th><th>Üst Sınıf</th><th>Durum</th></tr></thead>
+                  <tbody id="batch-table-body"></tbody>
+                </table>
+              </div>
+            </section>
+            <section class="card">
+              <div class="card-header">
+                <h2>4. Yapay Zeka Grup Yorumu</h2>
+                <div class="header-actions no-print">
+                  <span id="batch-ai-badge" class="badge-muted">Çoklu Seri Değerlendirmesi</span>
+                  <button id="batch-copy-thesis-btn" class="btn btn-outline btn-sm hidden" type="button">Tez Özetini Kopyala</button>
+                  <button id="batch-copy-ai-btn" class="btn btn-outline btn-sm hidden" type="button">Raporu Kopyala</button>
+                </div>
+              </div>
+              <div id="batch-ai-content" class="ai-body"></div>
+            </section>
+          </div>
         </div>
       </div>
     </section>
@@ -741,16 +1048,31 @@
           </section>
           <section class="card">
             <div class="card-header">
-              <h2>4. Yapay Zeka Raporu</h2>
-              <div class="header-actions no-print">
-                <span id="xrd-ai-badge" class="badge-muted">4 Bölümlü Değerlendirme</span>
-                <button id="xrd-copy-thesis-btn" class="btn btn-outline btn-sm hidden" type="button">Tez Özetini Kopyala</button>
-                <button id="xrd-copy-ai-btn" class="btn btn-outline btn-sm hidden" type="button">Raporu Kopyala</button>
+              <div>
+                <h2>4. Aday Kristal Fazlar (Search-Match)</h2>
+                <p class="meta-line">d-aralığı eşleşmesine göre aday kristal fazlar ve difraktogram üzerine çubuk bindirme.</p>
               </div>
             </div>
-            <div id="xrd-ai-content" class="ai-body"></div>
+            <div class="table-wrap peaks-scroll">
+              <table>
+                <thead><tr><th>#</th><th>Faz</th><th>Sistem</th><th>Skor</th><th>Eşleşme</th><th class="no-print">Grafik</th></tr></thead>
+                <tbody id="xrd-phases-body"></tbody>
+              </table>
+            </div>
           </section>
         </div>
+
+        <section class="card">
+          <div class="card-header">
+            <h2>5. Yapay Zeka Raporu</h2>
+            <div class="header-actions no-print">
+              <span id="xrd-ai-badge" class="badge-muted">4 Bölümlü Değerlendirme</span>
+              <button id="xrd-copy-thesis-btn" class="btn btn-outline btn-sm hidden" type="button">Tez Özetini Kopyala</button>
+              <button id="xrd-copy-ai-btn" class="btn btn-outline btn-sm hidden" type="button">Raporu Kopyala</button>
+            </div>
+          </div>
+          <div id="xrd-ai-content" class="ai-body"></div>
+        </section>
       </div>
     </section>
 
@@ -1042,6 +1364,54 @@
       </form>
     </section>
   </main>
+
+  <!-- ÖZEL LABORATUVAR KÜTÜPHANESİ ÇEKMECESİ (INDEXEDDB) -->
+  <div id="custom-lib-backdrop" class="drawer-backdrop hidden no-print"></div>
+  <aside id="custom-lib-drawer" class="custom-drawer hidden no-print" aria-hidden="true" aria-label="Özel Laboratuvar Kütüphanem">
+    <div class="drawer-header">
+      <div>
+        <h2>Özel Laboratuvar Kütüphanem</h2>
+        <p class="meta-line">Kayıtlar yalnızca kendi tarayıcınızda (IndexedDB) saklanır; ekibinizle JSON olarak paylaşabilirsiniz.</p>
+      </div>
+      <button id="close-custom-lib-btn" class="btn btn-outline btn-sm" type="button">Kapat</button>
+    </div>
+
+    <div id="custom-save-form-wrap" class="drawer-save-card hidden">
+      <h3 style="margin:0 0 10px;font-size:0.95rem">Aktif Analizi Kütüphaneme Kaydet</h3>
+      <div class="field-group" style="margin-bottom:8px">
+        <label for="custom-save-name">Kayıt Adı</label>
+        <input id="custom-save-name" type="text" maxlength="120" placeholder="Örn: Sentez Ürün #4" />
+      </div>
+      <div class="field-group" style="margin-bottom:8px">
+        <label for="custom-save-class">Kimyasal Sınıf</label>
+        <select id="custom-save-class">
+          <option value="Polymer_Plastic">Polimer / Plastik</option>
+          <option value="Organic_Pharma">Organik / Farmasötik</option>
+          <option value="Natural_Herbal_Paint">Doğal / Bitkisel / Boya</option>
+          <option value="Oxide_Hydroxide">Oksit / Hidroksit</option>
+          <option value="Silicate">Silikat</option>
+          <option value="Carbonate">Karbonat</option>
+          <option value="Phosphate">Fosfat</option>
+          <option value="Sulfate">Sülfat</option>
+          <option value="Other_Inorganic">Diğer İnorganik</option>
+        </select>
+      </div>
+      <div class="field-group" style="margin-bottom:10px">
+        <label for="custom-save-note">Not (Opsiyonel)</label>
+        <input id="custom-save-note" type="text" maxlength="200" placeholder="Örn: Kurutulmuş film, ATR kristal..." />
+      </div>
+      <button id="custom-save-submit-btn" type="button" class="btn btn-primary" style="width:100%">Tarayıcı Kütüphanesine Kaydet</button>
+    </div>
+
+    <div class="drawer-toolbar">
+      <button id="custom-lib-export-btn" type="button" class="btn btn-outline btn-sm">JSON Dışa Aktar</button>
+      <button id="custom-lib-import-btn" type="button" class="btn btn-outline btn-sm">JSON İçe Aktar</button>
+      <input id="custom-lib-import-input" type="file" accept=".json" hidden />
+    </div>
+
+    <div id="custom-lib-msg" class="alert hidden" style="margin:0 0 10px"></div>
+    <div id="custom-lib-list" class="custom-lib-list"></div>
+  </aside>
 
   <footer class="footer">
     <div class="container footer-inner">

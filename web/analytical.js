@@ -45,7 +45,7 @@
 
   const state = {
     uvvis: { file: null, result: null, view: "absorbance", pubMode: false, showGrid: true },
-    xrd: { file: null, result: null, view: "corrected", pubMode: false, showGrid: true },
+    xrd: { file: null, result: null, view: "corrected", pubMode: false, showGrid: true, selectedPhaseId: null },
     tga: { file: null, result: null, view: "combined", pubMode: false, showGrid: true },
     chromatography: { file: null, result: null, view: "corrected", pubMode: false, showGrid: true },
   };
@@ -303,6 +303,34 @@
       });
     }
 
+    if (st.selectedPhaseId && Array.isArray(data.phase_matches)) {
+      const selPhase = data.phase_matches.find((ph) => ph.phase_id === st.selectedPhaseId);
+      if (selPhase && Array.isArray(selPhase.stick_2theta) && selPhase.stick_2theta.length) {
+        const yMaxScale = Math.max(...yCurve.map((v) => Number(v) || 0), 1) * 0.85;
+        const stickX = [];
+        const stickY = [];
+        const stickText = [];
+        for (let i = 0; i < selPhase.stick_2theta.length; i += 1) {
+          const tt = selPhase.stick_2theta[i];
+          const relI = Number(selPhase.stick_intensity[i] || 0);
+          const hkl = selPhase.stick_hkl?.[i] || "";
+          stickX.push(tt, tt, null);
+          stickY.push(0, (relI / 100.0) * yMaxScale, null);
+          stickText.push("", `${selPhase.phase_name} ${hkl} (${tt}° / %${relI})`, "");
+        }
+        traces.push({
+          x: stickX,
+          y: stickY,
+          type: "scatter",
+          mode: "lines",
+          name: `Referans Faz: ${selPhase.phase_name}`,
+          text: stickText,
+          hoverinfo: "text",
+          line: { color: pal.secondaryLine, width: 2.2, dash: "solid" },
+        });
+      }
+    }
+
     global.LabPlot.render(plotId, traces, {
       xTitle: "2θ (Derece)",
       yTitle: "Şiddet (a.u.)",
@@ -434,6 +462,35 @@
     global.LabPlot.attachCoordReadout(plotId, el("chrom-coord-badge"), "dk");
   }
 
+  function renderXrdPhasesTable(data, esc) {
+    const tbody = el("xrd-phases-body");
+    if (!tbody) return;
+    const matches = data.phase_matches || [];
+    if (!matches.length) {
+      tbody.innerHTML = `<tr><td colspan="6">±0.04 Å d-toleransı içinde eşleşen aday kristal faz bulunamadı.</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = matches
+      .map((ph, idx) => {
+        const isActive = state.xrd.selectedPhaseId === ph.phase_id;
+        return `
+          <tr class="${isActive ? "peak-row-active" : ""}">
+            <td class="mono"><strong>${idx + 1}</strong></td>
+            <td><strong>${esc(ph.phase_name)}</strong><div class="meta-line">${esc(ph.reference_code)}</div></td>
+            <td>${esc(ph.crystal_system)}</td>
+            <td class="mono"><strong>%${ph.score.toFixed(1)}</strong></td>
+            <td class="mono">${ph.matched_peaks}/${ph.total_ref_peaks} (Δd=${ph.mean_abs_delta_d_a} Å)</td>
+            <td class="no-print">
+              <button type="button" class="chip-btn xrd-stick-btn ${isActive ? "active" : ""}" data-phase-id="${esc(ph.phase_id)}">
+                ${isActive ? "Çubukları Gizle" : "Çubuk Diyagramını Göster"}
+              </button>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
+  }
+
   /* ------------------ Result Section Renderers ------------------ */
   function renderModuleResult(modKey, data) {
     const app = global.LabApp;
@@ -484,7 +541,9 @@
       el("xrd-kpi-4").textContent = `${sm.anode} Kα`;
       el("xrd-kpi-4-sub").textContent = `λ = ${sm.wavelength_angstrom} Å`;
 
+      state.xrd.selectedPhaseId = data.phase_matches?.[0]?.phase_id || null;
       renderXrdPlot();
+      renderXrdPhasesTable(data, esc);
       el("xrd-table-body").innerHTML = data.peaks.length
         ? data.peaks
             .map(
@@ -716,6 +775,17 @@
         redrawModulePlot(modKey);
       });
     });
+
+    if (modKey === "xrd") {
+      el("xrd-phases-body")?.addEventListener("click", (e) => {
+        const btn = e.target.closest(".xrd-stick-btn[data-phase-id]");
+        if (!btn || !state.xrd.result) return;
+        const pid = btn.dataset.phaseId;
+        state.xrd.selectedPhaseId = state.xrd.selectedPhaseId === pid ? null : pid;
+        renderXrdPhasesTable(state.xrd.result, global.LabApp?.escapeHtml || ((x) => String(x)));
+        renderXrdPlot();
+      });
+    }
   }
 
   function redrawModulePlot(modKey) {

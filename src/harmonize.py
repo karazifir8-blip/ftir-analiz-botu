@@ -24,7 +24,6 @@ from src.open_loaders import (
     COMMON_LONG_COLUMNS,
     OpenSpectrumRecord,
     load_flopp_dataset,
-    load_ftir_plastics_dataset,
     load_infra_art_dataset,
     load_latvian_herbal_dataset,
     load_mnhn_dataset,
@@ -33,6 +32,12 @@ from src.open_loaders import (
     load_qib_dataset,
     load_rruff_dataset,
     load_swgdrug_dataset,
+)
+from src.preprocess import (
+    ALSBaselineCorrector,
+    CO2RegionRemover,
+    SNVTransformer,
+    VectorNormalizer,
 )
 from src.utils import get_project_root, load_config, resolve_path, set_seed
 
@@ -385,7 +390,7 @@ def classify_v2_material(rec: OpenSpectrumRecord) -> tuple[str, str]:
         return "Organic_Pharma", "Organic_Pharma"
 
     if rec.source == "NIST_IR":
-        return "Organic_Pharma", "Organic_Pharma"
+        return _classify_nist_material(rec)
 
     if rec.source == "FLOPP":
         return "Polymer_Plastic", "Polymer_Plastic"
@@ -716,10 +721,318 @@ def harmonize_open_v3_datasets(
     return report
 
 
+def _classify_nist_material(rec: OpenSpectrumRecord) -> tuple[str, str]:
+    """Map condensed-phase NIST IR spectra cleanly to inorganic, polymer, natural, or pharma/organic."""
+    desc = rec.description or ""
+    family = ""
+    for tok in desc.split("|"):
+        if tok.startswith("NIST_FAMILY="):
+            family = tok.split("=", 1)[1].strip()
+    lbl = (rec.label or "").lower()
+    chem = (rec.chemical_info or "").lower()
+    all_txt = f"{lbl} | {chem}"
+
+    organic_salts_or_esters = (
+        "acetate", "benzoate", "citrate", "stearate", "tartrate", "oxalate",
+        "succinate", "lactate", "dodecyl", "lauryl", "formate", "salicylate",
+        "phthalate", "tricresyl", "triphenyl", "triethyl", "tributyl", "tris(",
+        "dimethyl carbonate", "diethyl carbonate", "propylene carbonate", "ethylene carbonate",
+    )
+    is_org_ester_salt = any(t in lbl for t in organic_salts_or_esters)
+
+    if not is_org_ester_salt:
+        if any(k in all_txt for k in ("calcium carbonate", "sodium carbonate", "sodium bicarbonate", "potassium carbonate")):
+            return "Carbonate", "Inorganic"
+        if any(k in all_txt for k in ("barium sulfate", "sodium sulfate", "potassium sulfate", "magnesium sulfate", "calcium sulfate", "ammonium sulfate", "sodium thiosulfate")):
+            return "Sulfate", "Inorganic"
+        if any(k in all_txt for k in ("dihydrogen phosphate", "sodium phosphate", "calcium phosphate", "potassium phosphate")):
+            return "Phosphate", "Inorganic"
+        if any(k in all_txt for k in ("silicon dioxide", "silica", "talc")):
+            return "Silicate", "Inorganic"
+        if any(k in all_txt for k in ("zinc oxide", "titanium dioxide", "magnesium oxide", "aluminum oxide", "aluminium oxide", "iron(iii) oxide", "iron oxide", "copper(ii) oxide", "copper oxide", "magnesium hydroxide", "calcium hydroxide")):
+            return "Oxide_Hydroxide", "Inorganic"
+        if any(k in all_txt for k in ("boric acid", "tetraborate", "ammonium nitrate", "sodium nitrate", "potassium nitrate", "ammonium chloride", "potassium ferricyanide", "potassium thiocyanate", "potassium bromide")):
+            return "Other_Inorganic", "Inorganic"
+
+    natural_bio = (
+        "cellulose", "starch", "amylose", "dextran", "pectin", "algin",
+        "chitosan", "xanthan", "guar", "gelatin", "carnauba", "abietic", "rosin",
+    )
+    if any(k in lbl for k in natural_bio) and "methyl cellulose" not in lbl and "ethyl cellulose" not in lbl and "carboxymethyl" not in lbl and "hydroxypropyl" not in lbl:
+        return "Natural_Herbal_Paint", "Natural_Herbal_Paint"
+
+    polymer_kw = (
+        "poly(", "polyethylene", "polypropylene", "polyvinyl", "polydimethylsiloxane",
+        "diglycidyl", "epoxy", "phthalic anhydride", "maleic anhydride", "succinic anhydride",
+        "diisocyanate", "isoprene", "chloroprene", "acrylate", "methacrylate",
+        "caprolactam", "styrene", "stearate", "phthalate", "adipate", "sebacate",
+        "paraffin", "octacosane", "eicosane", "triacontane",
+    )
+    if any(k in lbl for k in polymer_kw) or family in {"resins_monomers_adhesives", "elastomers_additives"}:
+        return "Polymer_Plastic", "Polymer_Plastic"
+
+    return "Organic_Pharma", "Organic_Pharma"
+
+
+def _estimate_spectrum_snr(y_als: np.ndarray) -> float:
+    """Estimate signal-to-noise ratio from baseline-corrected peak amplitude vs high-freq MAD noise."""
+    arr = np.asarray(y_als, dtype=np.float64)
+    if len(arr) < 10:
+        return 0.0
+    sig_amp = float(np.percentile(arr, 99.5) - np.percentile(arr, 5.0))
+    diff2 = np.diff(arr, n=2)
+    med_d2 = float(np.median(diff2))
+    mad_noise = float(np.median(np.abs(diff2 - med_d2))) / (0.6745 * np.sqrt(6.0))
+    return max(0.0, sig_amp / max(mad_noise, 1e-6))
+
+
+def harmonize_open_v4_datasets(
+    config: dict[str, Any] | None = None,
+    project_root: Path | None = None,
+    max_per_group: int = 10,
+    dup_cos_threshold: float = 0.992,
+) -> dict[str, Any]:
+    """Pruned, balanced, deduplicated v4 harmonization -> ``open_harmonized_v4_wide.csv``.
+
+    Explicitly excludes:
+      - ``FTIR_PLASTICS`` (redundant 6-plastic scans already represented by OpenSpecy/FLOPP)
+      - ``MNHN`` ``GEOL`` (``Rock_Mixture`` impure mixtures; retains only clean ``MIN`` & ``ORG``)
+      - Group replicates beyond ``max_per_group`` (ranked by spectral coverage + SNR)
+      - Near-duplicate spectra (cosine > ``dup_cos_threshold``) within same (superclass, base name)
+      - ``OWN_TUBITAK_2209A`` measurements (strictly held out)
+    """
+    root = project_root or get_project_root()
+    cfg = config or load_config(root / "config.yaml")
+    set_seed(int(cfg.get("seed", 42)))
+
+    open_dir = resolve_path(cfg["paths"]["raw_open_dir"], root)
+    extra_dir = open_dir / "extra"
+    processed_dir = resolve_path(cfg["paths"]["processed_dir"], root)
+    processed_dir.mkdir(parents=True, exist_ok=True)
+
+    open_cfg = cfg["open_ftir"]
+    rruff_dir = open_dir / open_cfg["rruff_subdir"]
+    ia_dir = open_dir / open_cfg["infra_art_subdir"]
+
+    grid_min = float(open_cfg["grid_min_cm1"])
+    grid_max = float(open_cfg["grid_max_cm1"])
+    grid_step = float(open_cfg["grid_step_cm1"])
+    rruff_cutoff = float(open_cfg["rruff_max_intensity_cutoff"])
+    target_grid = build_common_wavenumber_grid(grid_min, grid_max, grid_step)
+    wn_cols = [f"wn_{val:g}" for val in target_grid]
+
+    all_records: list[OpenSpectrumRecord] = []
+    all_records.extend(load_rruff_dataset(rruff_dir))
+    all_records.extend(load_infra_art_dataset(ia_dir))
+    if (extra_dir / "swgdrug").exists():
+        all_records.extend(load_swgdrug_dataset(extra_dir / "swgdrug"))
+    if (extra_dir / "flopp").exists():
+        all_records.extend(load_flopp_dataset(extra_dir / "flopp"))
+    if (extra_dir / "openspecy").exists():
+        all_records.extend(load_openspecy_dataset(extra_dir / "openspecy"))
+    if (extra_dir / "latvian_herbal").exists():
+        all_records.extend(load_latvian_herbal_dataset(extra_dir / "latvian_herbal"))
+    if (extra_dir / "mnhn").exists():
+        all_records.extend(load_mnhn_dataset(extra_dir / "mnhn"))
+    # NOTE: FTIR_PLASTICS intentionally omitted in v4 to eliminate redundant 6-plastic dominance.
+    if (extra_dir / "qib_chemometrics").exists():
+        all_records.extend(load_qib_dataset(extra_dir / "qib_chemometrics"))
+    if (extra_dir / "nist_ir").exists():
+        all_records.extend(load_nist_ir_dataset(extra_dir / "nist_ir"))
+
+    pruned_counts: dict[str, dict[str, int]] = {}
+
+    def _rec_prune(source: str, reason: str) -> None:
+        bucket = pruned_counts.setdefault(reason, {})
+        bucket[source] = bucket.get(source, 0) + 1
+
+    candidates: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    for rec in all_records:
+        if rec.source == "OWN_TUBITAK_2209A":
+            continue
+        if rec.source == "MNHN" and "MNHN_CAT=GEOL" in (rec.description or ""):
+            _rec_prune(rec.source, "mnhn_geol_excluded")
+            continue
+        if rec.record_id in seen_ids:
+            _rec_prune(rec.source, "duplicate_id")
+            continue
+        seen_ids.add(rec.record_id)
+
+        x_min = float(rec.wavenumbers.min())
+        x_max = float(rec.wavenumbers.max())
+        y_max = float(rec.intensities.max())
+
+        if rec.source in {"RRUFF", "INFRA-ART"}:
+            if x_min > grid_min or x_max < grid_max:
+                _rec_prune(rec.source, "coverage_gap")
+                continue
+        else:
+            max_lo = 675.0 if rec.source == "NIST_IR" else 665.0
+            if x_min > max_lo or x_max < 3750.0:
+                _rec_prune(rec.source, "coverage_gap")
+                continue
+
+        if (
+            rec.source in {"INFRA-ART", "FLOPP"}
+            or (rec.source == "LATVIAN_HERBAL" and y_max > 5.0)
+            or ("TRANSMIT" in (rec.y_unit or "").upper() or "%T" in (rec.y_unit or "").upper())
+        ):
+            y_abs = transmittance_to_absorbance(rec.intensities)
+        else:
+            if y_max > rruff_cutoff:
+                _rec_prune(rec.source, "scale_outlier")
+                continue
+            y_abs = rec.intensities
+
+        y_grid = np.interp(target_grid, rec.wavenumbers, y_abs)
+        if np.isnan(y_grid).any() or np.isinf(y_grid).any() or float(np.ptp(y_grid)) < 1e-4:
+            _rec_prune(rec.source, "invalid_or_flat")
+            continue
+
+        chem_class, material_superclass = classify_v2_material(rec)
+        if chem_class == "Rock_Mixture":
+            _rec_prune(rec.source, "mnhn_geol_excluded")
+            continue
+
+        group_id = make_harmonized_group_id(rec.source, rec.label)
+        norm_name = re.sub(r"\([^)]*\)", "", rec.label.lower()).strip()
+        norm_name = re.sub(r"[^a-z0-9]+", "_", norm_name).strip("_") or group_id
+        coverage_span = max(0.0, min(x_max, grid_max) - max(x_min, grid_min))
+
+        candidates.append(
+            {
+                "id": rec.record_id,
+                "sample_id": rec.sample_id,
+                "label": rec.label,
+                "chem_class": chem_class,
+                "material_superclass": material_superclass,
+                "group_id": group_id,
+                "norm_name": norm_name,
+                "technique": rec.technique,
+                "instrument": rec.instrument,
+                "source": rec.source,
+                "supplier_or_locality": rec.supplier_or_locality,
+                "chemical_info": rec.chemical_info,
+                "coverage_span": coverage_span,
+                "y_grid": y_grid,
+            }
+        )
+
+    # Batch preprocess once to score SNR & unit vectors for capping + deduplication
+    prep_cfg = cfg["preprocessing"]
+    Y_mat = np.vstack([c["y_grid"] for c in candidates])
+    Y_co2 = CO2RegionRemover(
+        x_axis=target_grid,
+        low=float(prep_cfg["co2_band"]["min_wavenumber"]),
+        high=float(prep_cfg["co2_band"]["max_wavenumber"]),
+        x_unit="cm^-1",
+    ).fit_transform(Y_mat)
+    Y_als = ALSBaselineCorrector(
+        lam=float(prep_cfg["als_baseline"]["lam_ftir_default"]),
+        p=float(prep_cfg["als_baseline"]["p"]),
+        n_iter=int(prep_cfg["als_baseline"]["n_iter"]),
+    ).fit_transform(Y_co2)
+    Y_snv = SNVTransformer().fit_transform(Y_als)
+    Y_unit = VectorNormalizer("l2").fit_transform(Y_snv).astype(np.float32)
+
+    for idx, cand in enumerate(candidates):
+        cand["snr"] = _estimate_spectrum_snr(Y_als[idx])
+        cand["unit_vec"] = Y_unit[idx]
+
+    # Step A: Cap each group_id to at most `max_per_group` best (coverage, SNR) entries
+    by_group: dict[str, list[dict[str, Any]]] = {}
+    for cand in candidates:
+        by_group.setdefault(cand["group_id"], []).append(cand)
+
+    capped: list[dict[str, Any]] = []
+    for gid, items in by_group.items():
+        items.sort(key=lambda c: (-round(c["coverage_span"], 1), -c["snr"], c["id"]))
+        kept = items[:max_per_group]
+        capped.extend(kept)
+        for dropped in items[max_per_group:]:
+            _rec_prune(dropped["source"], "capped_per_group")
+
+    # Step B: Near-duplicate elimination (cos > 0.992) within (material_superclass, norm_name)
+    by_identity: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for cand in capped:
+        by_identity.setdefault((cand["material_superclass"], cand["norm_name"]), []).append(cand)
+
+    final_cands: list[dict[str, Any]] = []
+    for _key, items in by_identity.items():
+        items.sort(key=lambda c: (-round(c["coverage_span"], 1), -c["snr"], c["id"]))
+        kept_vecs: list[np.ndarray] = []
+        for cand in items:
+            vec = cand["unit_vec"]
+            if kept_vecs:
+                sims = np.dot(np.vstack(kept_vecs), vec)
+                if float(np.max(sims)) > dup_cos_threshold:
+                    _rec_prune(cand["source"], "near_duplicate_cos_gt_0.992")
+                    continue
+            kept_vecs.append(vec)
+            final_cands.append(cand)
+
+    # Restore deterministic sorted order by (source, id)
+    final_cands.sort(key=lambda c: (c["source"], c["id"]))
+
+    wide_rows: list[dict[str, Any]] = []
+    for cand in final_cands:
+        row: dict[str, Any] = {
+            "id": cand["id"],
+            "sample_id": cand["sample_id"],
+            "label": cand["label"],
+            "chem_class": cand["chem_class"],
+            "material_superclass": cand["material_superclass"],
+            "group_id": cand["group_id"],
+            "technique": cand["technique"],
+            "instrument": cand["instrument"],
+            "source": cand["source"],
+            "supplier_or_locality": cand["supplier_or_locality"],
+            "chemical_info": cand["chemical_info"],
+        }
+        for col_name, val in zip(wn_cols, cand["y_grid"]):
+            row[col_name] = float(val)
+        wide_rows.append(row)
+
+    wide_df = pd.DataFrame(wide_rows)
+    out_csv = processed_dir / "open_harmonized_v4_wide.csv"
+    wide_df.to_csv(out_csv, index=False, encoding="utf-8-sig")
+
+    v3_report_path = processed_dir / "open_harmonization_v3_report.json"
+    v3_counts: dict[str, Any] = {}
+    if v3_report_path.exists():
+        v3_counts = json.loads(v3_report_path.read_text(encoding="utf-8")).get("n_harmonized_by_source", {})
+
+    report = {
+        "n_raw_loaded": len(all_records),
+        "n_harmonized_total": int(len(wide_df)),
+        "max_per_group": max_per_group,
+        "dup_cos_threshold": dup_cos_threshold,
+        "n_harmonized_by_source": wide_df["source"].value_counts().to_dict(),
+        "n_harmonized_v3_by_source": v3_counts,
+        "n_harmonized_by_superclass": wide_df["material_superclass"].value_counts().to_dict(),
+        "pruned_summary": pruned_counts,
+        "wavenumber_grid": {
+            "min_cm1": float(target_grid.min()),
+            "max_cm1": float(target_grid.max()),
+            "step_cm1": grid_step,
+            "n_features": int(len(target_grid)),
+        },
+        "total_nan_count": int(wide_df[wn_cols].isna().sum().sum()),
+        "own_ftir_excluded_from_training": True,
+    }
+    report_path = processed_dir / "open_harmonization_v4_report.json"
+    report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    return report
+
+
 if __name__ == "__main__":
     import sys
 
-    if "--v3" in sys.argv:
+    if "--v4" in sys.argv:
+        out = harmonize_open_v4_datasets()
+    elif "--v3" in sys.argv:
         out = harmonize_open_v3_datasets()
     elif "--v2" in sys.argv:
         out = harmonize_open_v2_datasets()
