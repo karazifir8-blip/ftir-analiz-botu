@@ -484,6 +484,18 @@ def analyze_tga_bytes(
     temp, y_u, dt = _to_uniform_grid(t_raw, y_raw, min_pts=60, max_pts=max_pts)
 
     if mode_key == "tga":
+        # Strip leading dummy initialization rows (e.g. TA Instruments Q500 T=1°C, m=0 mg)
+        p95 = float(np.percentile(np.abs(y_raw), 95))
+        if p95 > 1e-6:
+            first_valid = 0
+            while first_valid < min(10, len(y_raw) - 20) and abs(float(y_raw[first_valid])) <= 0.05 * p95:
+                first_valid += 1
+            if first_valid > 0:
+                t_raw = t_raw[first_valid:]
+                y_raw = y_raw[first_valid:]
+                t_min, t_max = float(t_raw[0]), float(t_raw[-1])
+                temp, y_u, dt = _to_uniform_grid(t_raw, y_raw, min_pts=60, max_pts=max_pts)
+
         y0 = float(y_u[0])
         converted_pct = False
         if (y0 > 110.0 or y0 < 80.0) and abs(y0) > 1e-6:

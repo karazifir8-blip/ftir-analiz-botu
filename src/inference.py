@@ -174,6 +174,8 @@ def _detect_and_convert_y_unit(
     if any(tok in declared_up for tok in ("TRANSMITTANCE", "%T", "TRANS")):
         # Safely clips baseline drift (>100% e.g. 101-105%T) and zero/negative values before log10
         return transmittance_to_absorbance(y_arr), "% Transmittance", True
+    if "REFLECTANCE" in declared_up or "%R" in declared_up:
+        return y_arr, (declared_y_unit.strip() or "Reflectance"), False
     if any(
         tok in declared_up
         for tok in (
@@ -416,12 +418,12 @@ def _select_xy_column_indices(
     domain = (prefer_domain or "").strip().lower()
     domain_specs: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         "dsc": (
-            ("temp", "sıcaklık", "sicaklik", "°c", "celsius", "kelvin", "t("),
-            ("heatflow", "heat flow", "dsc", "mw", "w/g", "ısı", "isi", "flux"),
+            ("sample temp", "temp", "sıcaklık", "sicaklik", "°c", "celsius", "kelvin", "t(", "ts", "tr"),
+            ("heatflow", "heat flow", "dsc", "mw", "w/g", "ısı", "isi", "flux", "value"),
         ),
         "tga": (
-            ("temp", "sıcaklık", "sicaklik", "°c", "celsius", "kelvin", "t("),
-            ("mass", "weight", "tg", "kütle", "kutle", "mg", "%"),
+            ("sample temp", "temp", "sıcaklık", "sicaklik", "°c", "celsius", "kelvin", "t(", "ts", "tr"),
+            ("unsubtracted weight", "weight", "mass", "tg", "kütle", "kutle", "mg", "%", "value"),
         ),
         "chromatography": (
             ("time", "rt", "retention", "min", "dk", "sec", "süre", "sure"),
@@ -451,7 +453,11 @@ def _select_xy_column_indices(
             if not h:
                 continue
             for p_rank, pat in enumerate(patterns):
-                if pat in h and p_rank < best_rank:
+                if pat in ("ts", "tr"):
+                    matched = bool(re.search(rf"\b{pat}\b", h))
+                else:
+                    matched = pat in h
+                if matched and p_rank < best_rank:
                     best_rank = p_rank
                     best_idx = c_idx
                     break
@@ -464,7 +470,15 @@ def _select_xy_column_indices(
             y_exclude = set(index_cols) | {xi}
             if domain in {"tga", "dsc"}:
                 for c_idx in range(n_cols):
-                    if c_idx not in y_exclude and re.search(r"\btime\b|\bsüre\b|\bsure\b", hdrs_low[c_idx]):
+                    if c_idx not in y_exclude and re.search(
+                        r"\btime\b|\bsüre\b|\bsure\b|\bbaseline\b|\bpurge\b|\bflow\b|\bt\b",
+                        hdrs_low[c_idx],
+                    ):
+                        # Exclude baseline/purge/time columns unless nothing else matches
+                        if "weight" not in hdrs_low[c_idx] or "baseline" in hdrs_low[c_idx]:
+                            y_exclude.add(c_idx)
+                    # Also exclude near-constant zero columns (e.g. PerkinElmer Baseline Weight = 0)
+                    elif c_idx not in y_exclude and float(np.ptp(col_arrays[c_idx])) <= 1e-9:
                         y_exclude.add(c_idx)
             yi = _find_best_col(y_pats, y_exclude)
             if yi is None and domain in {"tga", "dsc"}:
@@ -795,10 +809,19 @@ def _parse_jcamp_bytes(file_bytes: bytes) -> tuple[np.ndarray, np.ndarray, dict[
             continue
         if cleaned.startswith("##"):
             up = cleaned.upper()
-            if up.startswith("##XYDATA=") or up.startswith("##XYPOINTS=") or up.startswith("##DATA TABLE="):
+            if (
+                up.startswith("##XYDATA=")
+                or up.startswith("##XYPOINTS=")
+                or up.startswith("##DATA TABLE=")
+                or up.startswith("##PEAK TABLE=")
+            ):
                 key_name, rhs = cleaned[2:].split("=", 1)
                 rhs_s = rhs.strip()
-                xy_mode = rhs_s if rhs_s else ("(XY..XY)" if "XYPOINTS" in key_name.upper() else "(X++(Y..Y))")
+                xy_mode = (
+                    rhs_s
+                    if rhs_s
+                    else ("(XY..XY)" if ("XYPOINTS" in key_name.upper() or "PEAK TABLE" in key_name.upper()) else "(X++(Y..Y))")
+                )
                 header[key_name.strip().upper()] = xy_mode
                 in_xy = True
                 continue
@@ -1013,9 +1036,13 @@ def _parse_plain_text(
         return np.asarray(xs, dtype=np.float64), np.asarray(ys, dtype=np.float64), metadata
 
     # General multi-column or 2-column delimited text parser
-    last_non_numeric_line = ""
+    # Supports TA Instruments (Sig1..SigN + StartOfData), PerkinElmer Pyris 2-row headers,
+    # and Mettler Toledo STARe (header + [unit] row).
+    sig_headers: list[str] = []
+    seen_start_of_data = False
+    recent_header_lines: list[str] = []
     by_shape: dict[tuple[str, int], list[list[float]]] = {}
-    first_raw_by_shape: dict[tuple[str, int], tuple[str, str]] = {}
+    first_ctx_by_shape: dict[tuple[str, int], tuple[list[str], str]] = {}
 
     for line in lines:
         s = line.strip()
@@ -1026,17 +1053,31 @@ def _parse_plain_text(
             metadata[k.strip()] = v.strip()
             continue
 
+        if not seen_start_of_data:
+            sig_m = re.match(r"^Sig(\d+)\t(.+)$", s, flags=re.IGNORECASE)
+            if sig_m:
+                sig_headers.append(sig_m.group(2).strip())
+                continue
+            if s.lower() == "startofdata":
+                seen_start_of_data = True
+                recent_header_lines = []
+                continue
+
         parsed_row = _parse_numeric_row_tokens(line)
         if parsed_row is not None:
             delim, vals = parsed_row
             key = (delim, len(vals))
             if key not in by_shape:
                 by_shape[key] = []
-                first_raw_by_shape[key] = (last_non_numeric_line, line)
+                first_ctx_by_shape[key] = (list(recent_header_lines[-3:]), line)
             by_shape[key].append(vals)
-        elif not s.startswith("#") and not s.startswith("["):
-            if any(ch.isalpha() for ch in s):
-                last_non_numeric_line = line
+        elif not s.startswith("#"):
+            # Keep bracketed unit rows (e.g. "[s] [°C] [mg]") only if they look like unit labels
+            is_unit_bracket = s.startswith("[") and any(u in s.lower() for u in ("[s]", "[mg]", "[%]", "[°c]", "c]", "[mw]", "[min]"))
+            if is_unit_bracket or (not s.startswith("[") and any(ch.isalpha() for ch in s)):
+                recent_header_lines.append(line)
+                if len(recent_header_lines) > 6:
+                    recent_header_lines.pop(0)
 
     if not by_shape:
         raise SpectrumParseError("Metin dosyasından geçerli (X, Y) sayısal veri çifti okunamadı.")
@@ -1050,15 +1091,46 @@ def _parse_plain_text(
     if n_cols == 2:
         return mat[:, 0], mat[:, 1], metadata
 
-    hdr_line, sample_data_line = first_raw_by_shape[best_key]
-    headers = (
-        _split_header_aligned_to_data(hdr_line, sample_data_line, delim, n_cols)
-        if hdr_line
-        else [""] * n_cols
-    )
+    hdr_history, sample_data_line = first_ctx_by_shape[best_key]
+    headers: list[str] = [""] * n_cols
+    hdr_label_used = False
+
+    if sig_headers and len(sig_headers) == n_cols:
+        headers = sig_headers
+        hdr_label_used = True
+    elif hdr_history:
+        # Handle PerkinElmer Pyris 2-line tab header (preserving leading empty tab stripped by data row)
+        if delim == "\t":
+            tab_rows: list[list[str]] = []
+            for hl in hdr_history:
+                raw_parts = [p.strip() for p in hl.split("\t")]
+                # Drop single leading empty cell if data line also starts with tab
+                if raw_parts and raw_parts[0] == "" and len(raw_parts) == n_cols + 1:
+                    raw_parts = raw_parts[1:]
+                elif hl.lstrip() != hl and len(raw_parts) == n_cols + 1 and raw_parts[0] == "":
+                    raw_parts = raw_parts[1:]
+                if len(raw_parts) == n_cols:
+                    tab_rows.append(raw_parts)
+            if tab_rows:
+                headers = [
+                    " ".join(r[c] for r in tab_rows if r[c]).strip()
+                    for c in range(n_cols)
+                ]
+                hdr_label_used = any(headers)
+
+        if not hdr_label_used:
+            # Prefer the header line immediately above any bracketed unit row (e.g. Mettler Toledo STARe)
+            candidate_line = hdr_history[-1]
+            if len(hdr_history) >= 2 and "[" in candidate_line and any(
+                u in candidate_line.lower() for u in ("[s]", "[mg]", "[%]", "c]", "[mw]", "[min]")
+            ):
+                candidate_line = hdr_history[-2]
+            headers = _split_header_aligned_to_data(candidate_line, sample_data_line, delim, n_cols)
+            hdr_label_used = any(headers)
+
     col_arrays = [mat[:, c] for c in range(n_cols)]
     xi, yi = _select_xy_column_indices(headers, col_arrays, prefer_domain=prefer_domain)
-    if hdr_line and xi < len(headers) and yi < len(headers) and headers[xi] and headers[yi]:
+    if hdr_label_used and xi < len(headers) and yi < len(headers) and headers[xi] and headers[yi]:
         metadata["SELECTED_COLUMNS"] = f"{headers[xi]} vs {headers[yi]}"
         _apply_header_unit_hints(headers[xi] + " " + headers[yi], metadata)
     return col_arrays[xi], col_arrays[yi], metadata

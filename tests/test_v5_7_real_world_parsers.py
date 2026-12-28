@@ -186,3 +186,54 @@ def test_gzip_middleware_compresses_large_responses() -> None:
     )
     assert resp.status_code == 200
     assert resp.headers.get("content-encoding") == "gzip"
+
+
+def test_jcamp_peak_table_and_reflectance_uvvis() -> None:
+    wls = np.linspace(300.0, 800.0, 51)
+    refl = np.linspace(5.0, 70.0, 51)
+    lines = [
+        "##JCAMP-DX=4.24",
+        "##DATA TYPE=UV SPECTRUM",
+        "##XUNITS=wavelength [nm]",
+        "##YUNITS=Reflectance",
+        "##PEAK TABLE=(XY..XY)",
+        *[f"{x:.1f} {y:.3f}" for x, y in zip(wls, refl)],
+        "##END=",
+    ]
+    res = analyze_uvvis_bytes("\n".join(lines).encode("utf-8"), "refl.jdx")
+    assert res["file_info"]["range_nm"] == [300.0, 800.0]
+    assert res["file_info"]["converted_to_absorbance"] is False
+    assert "reflectance" in res["file_info"]["y_unit_detected"].lower()
+
+
+def test_mettler_toledo_stare_tga_and_ta_instruments_q500() -> None:
+    temps = np.linspace(50.0, 750.0, 80)
+    mass_mg = 5.0 - 3.5 / (1.0 + np.exp(-(temps - 350.0) / 25.0))
+    # Mettler Toledo STARe format with bracketed unit row
+    mt_lines = [
+        "Curve:",
+        "          Index              t             Ts             Tr          Value",
+        "                           [s]           [°C]           [°C]           [mg]",
+    ]
+    for i, (tc, m) in enumerate(zip(temps, mass_mg)):
+        mt_lines.append(f"{i:15d}{i * 10:15d}{tc:15.3f}{tc + 1.0:15.3f}{m:15.5f}")
+    r_mt = analyze_tga_bytes("\n".join(mt_lines).encode("utf-8"), "mettler.txt", mode="tga")
+    assert r_mt["file_info"]["selected_columns"] == "Ts vs Value"
+    assert r_mt["file_info"]["temp_range_c"] == pytest.approx([50.0, 750.0], abs=0.5)
+    assert r_mt["summary"]["total_mass_loss_pct"] == pytest.approx(70.0, abs=3.0)
+
+    # TA Instruments Q500 format with Sig1..Sig3, StartOfData, and dummy 0.0 mg first row
+    ta_lines = [
+        "Instrument\tTGA Q500",
+        "Sig1\tTime (min)",
+        "Sig2\tTemperature (°C)",
+        "Sig3\tWeight (mg)",
+        "StartOfData",
+        "-3.0\t1.0\t0.0",
+    ]
+    for i, (tc, m) in enumerate(zip(temps, mass_mg)):
+        ta_lines.append(f"{i * 0.5:.3f}\t{tc:.3f}\t{m:.5f}")
+    r_ta = analyze_tga_bytes("\n".join(ta_lines).encode("utf-8"), "q500.txt", mode="tga")
+    assert r_ta["file_info"]["selected_columns"] == "Temperature (°C) vs Weight (mg)"
+    assert r_ta["summary"]["total_mass_loss_pct"] == pytest.approx(70.0, abs=3.0)
+    assert r_ta["summary"]["residue_pct"] == pytest.approx(30.0, abs=3.0)

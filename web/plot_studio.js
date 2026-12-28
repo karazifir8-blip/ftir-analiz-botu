@@ -149,11 +149,11 @@
                 </div>
                 <div class="field-group">
                   <label for="${instId}-xtitle">X Ekseni Başlığı</label>
-                  <input id="${instId}-xtitle" type="text" value="${esc(defaultX)}" />
+                  <input id="${instId}-xtitle" type="text" value="" placeholder="${esc(defaultX)}" />
                 </div>
                 <div class="field-group">
                   <label for="${instId}-ytitle">Y Ekseni Başlığı</label>
-                  <input id="${instId}-ytitle" type="text" value="${esc(defaultY)}" />
+                  <input id="${instId}-ytitle" type="text" value="" placeholder="${esc(defaultY)}" />
                 </div>
                 <div class="field-group">
                   <label for="${instId}-fontsize">Yazı Boyutu (pt)</label>
@@ -262,8 +262,8 @@
     function syncInputsFromStyle() {
       if (!ensureMounted()) return;
       if (el("title")) el("title").value = state.style.title || "";
-      if (el("xtitle")) el("xtitle").value = state.style.xTitle || defaultXTitle;
-      if (el("ytitle")) el("ytitle").value = state.style.yTitle || defaultYTitle;
+      if (el("xtitle")) el("xtitle").value = state.style.xTitle || "";
+      if (el("ytitle")) el("ytitle").value = state.style.yTitle || "";
       if (el("fontsize")) el("fontsize").value = String(state.style.fontSize || 12);
       if (el("legendpos")) el("legendpos").value = state.style.legendPos || "outside-top";
       if (el("xmin")) el("xmin").value = state.style.xMin ?? "";
@@ -566,15 +566,20 @@
         yRange = [Math.min(yMinNum, yMaxNum), Math.max(yMinNum, yMaxNum)];
       }
 
+      const resolvedX = overrides.defaultXTitle || defaultXTitle;
+      const resolvedY = overrides.defaultYTitle || defaultYTitle;
+      if (el("xtitle")) el("xtitle").placeholder = resolvedX;
+      if (el("ytitle")) el("ytitle").placeholder = resolvedY;
+
       return {
         traces,
         layoutOpts: {
           title: state.style.title || "",
-          xTitle: state.style.xTitle || overrides.defaultXTitle || defaultXTitle,
+          xTitle: state.style.xTitle || resolvedX,
           yTitle:
             state.style.stacked && visibleList.length > 1
-              ? `${state.style.yTitle || overrides.defaultYTitle || defaultYTitle} (Yığılmış)`
-              : state.style.yTitle || overrides.defaultYTitle || defaultYTitle,
+              ? `${state.style.yTitle || resolvedY} (Yığılmış)`
+              : state.style.yTitle || resolvedY,
           fontSize: Number(state.style.fontSize || 12),
           reverseX: state.style.reverseX,
           invertY: state.style.invertY || Boolean(overrides.invertY),
