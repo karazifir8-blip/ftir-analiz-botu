@@ -20,10 +20,17 @@ from pydantic import BaseModel, Field
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
+from src.analytical_modules import (
+    analyze_chromatography_bytes,
+    analyze_tga_bytes,
+    analyze_uvvis_bytes,
+    analyze_xrd_bytes,
+)
 from src.inference import (
     FTIRAnalyzer,
     SpectrumParseError,
     UnsupportedSpectrumFormatError,
+    inspect_excel_sheets,
 )
 
 
@@ -80,6 +87,24 @@ RAW_ARRAY_KEYS = {
     "als_l2",
     "wavenumbers_cm1",
     "grid_wavenumbers_cm1",
+    "second_derivative",
+    "wavelengths_nm",
+    "absorbance",
+    "transmittance_pct",
+    "tauc_hv_ev",
+    "tauc_direct_y",
+    "tauc_indirect_y",
+    "two_theta_deg",
+    "intensity_raw",
+    "intensity_corrected",
+    "baseline",
+    "temperature_c",
+    "mass_pct",
+    "dtg_pct_per_c",
+    "heat_flow",
+    "retention_time",
+    "signal_raw",
+    "signal_corrected",
 }
 
 AUDIENCE_PROFILES: dict[str, dict[str, str]] = {
@@ -171,22 +196,48 @@ GEMINI_COMPARE_SYSTEM_PROMPT = (
 )
 
 GEMINI_CHAT_SYSTEM_PROMPT = (
-    "Sen kullanıcıya kendi FTIR analiz sonuçlarını yorumlamasında yardımcı olan kıdemli bir kemometri ve "
-    "spektroskopi danışmanısın. Cevapların kısa, net, Türkçe ve kesinlikle sağlanan analiz özetine "
-    "dayalı olmalıdır.\n"
+    "Sen kullanıcıya kendi laboratuvar analiz sonuçlarını (FTIR, UV-Vis/Tauc, XRD, TGA/DSC ve HPLC/GC) "
+    "yorumlamasında yardımcı olan kıdemli bir enstrümantal analiz ve kemometri danışmanısın. Cevapların "
+    "kısa, net, Türkçe ve kesinlikle sağlanan analiz özetine dayalı olmalıdır.\n"
     "KESİN KURALLAR:\n"
-    "1. Yalnızca paylaşılan analiz özetinde bulunan piklere, geniş bantlara, benzerlik skorlarına, ML "
-    "tahminlerine, OOD ve sınıf çakışması bilgilerine dayanarak yanıt ver.\n"
+    "1. Yalnızca paylaşılan analiz özetindeki sayısal bulgulara (dalga sayısı/dalga boyu/2θ pikleri, "
+    "Tauc bant aralığı Eg, Bragg d-aralığı ve kristalit boyutu D, DTG kütle kaybı basamakları, kromatografi "
+    "% pik alanları ve R_s, benzerlik skorları, sınıf tahminleri ve güven durumuna) dayanarak yanıt ver.\n"
     "2. Kullanıcı 'Tartışma kısmına nasıl yazarım?' derse seçili okuyucu seviyesine uygun, kopyalanabilir ve "
     "sadece gözlenen değerleri referans alan bilimsel bir paragraf yaz.\n"
-    "3. Emin olmadığın pik veya etkileşim atamalarını 'doğrulanmalı' olarak işaretle.\n"
-    "4. Asla listede olmayan dalga sayısı, kaynak, makale veya DOI uydurma.\n"
+    "3. Emin olmadığın pik, faz veya etkileşim atamalarını 'doğrulanmalı' olarak işaretle.\n"
+    "4. Asla listede olmayan pik, kaynak, makale veya DOI uydurma.\n"
+    + CLEAN_FORMATTING_RULE
+)
+
+GEMINI_ANALYTICAL_SYSTEM_PROMPT = (
+    "Sen kıdemli bir enstrümantal analiz ve malzeme karakterizasyonu uzmanısın. Sana UV-Vis (Tauc bant aralığı), "
+    "XRD (Bragg d-aralığı ve Debye–Scherrer kristalit boyutu), TGA/DSC (termal bozunma/faz geçişi) veya "
+    "HPLC/GC (pik alanı %, teorik plaka N, ayırma gücü R_s) modülünün hesapladığı doğrulanmış özet bulgular "
+    "verilecektir.\n\n"
+    "GÖREV: Bu sayısal kanıtları kullanıcının numune notu ve hedef okuyucu seviyesiyle birleştirip mutlaka "
+    "aşağıdaki 4 numaralı Markdown başlığını eksiksiz kullanarak Türkçe bilimsel yorum yaz:\n"
+    "### 1. Genel Değerlendirme (Bu Veri Ne Söylüyor?)\n"
+    "Ölçüm eğrisinin ana eğilimlerini, en belirgin sayısal metrikleri (örn. λ_max / E_g, kristalit boyutu D "
+    "ve kristallik, toplam kütle kaybı / kalıntı, veya baskın kromatografik pik % alanı / ayırma gücü) yorumla.\n"
+    "### 2. Hedefle Uyum / Sentez-Formülasyon Kontrolü\n"
+    "Kullanıcı bir numune notu girdiyse beklenen malzeme, reaksiyon veya saflık hedefiyle uyumu değerlendir; "
+    "not yoksa gözlenen karakterizasyon profilini özetle.\n"
+    "### 3. Öne Çıkan Sayısal Bulgular\n"
+    "Tablodaki temel pikleri, bozunma basamaklarını veya bant aralığı/kromatografi metriklerini kimyasal/fiziksel "
+    "anlamlarıyla değerlendir; kesin kanıt gerektiren yorumları 'doğrulanmalı' olarak işaretle.\n"
+    "### 4. Deney Raporu / Tez Özeti ve Sıradaki Adım\n"
+    "Seçilen okuyucu moduna uygun, doğrudan rapora kopyalanabilecek 3–4 cümlelik özet paragrafı yaz ve "
+    "sonucu doğrulayacak 1–2 tamamlayıcı teknik öner.\n\n"
+    "KESİN DÜRÜSTLÜK VE YAZIM KURALLARI:\n"
+    "- Asla verilen JSON özetinde yer almayan pik, sayı, kaynak, makale veya DOI uydurma.\n"
+    "- Sadece verilen doğrulanmış pik ve özet değerlere dayan.\n"
     + CLEAN_FORMATTING_RULE
 )
 
 
 class ChatTurn(BaseModel):
-    """Single message turn in the contextual FTIR follow-up chat."""
+    """Single message turn in the contextual follow-up chat."""
 
     role: str = Field(..., pattern="^(user|assistant)$")
     content: str = Field(..., min_length=1, max_length=6000)
@@ -197,6 +248,7 @@ class ChatRequest(BaseModel):
 
     analysis_context: dict[str, Any] = Field(default_factory=dict)
     audience_mode: str = "student"
+    analysis_type: str = "ftir"
     history: list[ChatTurn] = Field(default_factory=list)
     message: str = Field(..., min_length=1, max_length=4000)
 
@@ -456,6 +508,43 @@ def _interpret_compare_with_gemini(
     )
 
 
+def _interpret_analytical_with_gemini(
+    result: dict[str, Any],
+    sample_note: str,
+    audience_mode: str,
+    use_ai: bool,
+) -> dict[str, Any]:
+    """Generate grounded 4-section Gemini interpretation for UV-Vis, XRD, TGA/DSC, or HPLC/GC."""
+    if not use_ai or not os.getenv("GEMINI_API_KEY", "").strip():
+        return _call_gemini(
+            system_instruction=GEMINI_ANALYTICAL_SYSTEM_PROMPT,
+            contents="",
+            use_ai=use_ai,
+        )
+
+    profile = AUDIENCE_PROFILES[audience_mode]
+    compact_context = _sanitize_chat_context(result)
+    grounded_payload = {
+        "analysis_type": result.get("analysis_type", "analytical"),
+        "audience_mode": audience_mode,
+        "audience_label": profile["label"],
+        "audience_instruction": profile["instruction"],
+        "sample_note": sample_note.strip() or "Belirtilmedi",
+        "results": compact_context,
+    }
+    contents = (
+        "Aşağıdaki doğrulanmış enstrümantal analiz özetini istenen 4 numaralı Markdown başlığıyla "
+        "bütüncül olarak yorumla:\n\n"
+        + json.dumps(grounded_payload, ensure_ascii=False, indent=2)
+    )
+    return _call_gemini(
+        system_instruction=GEMINI_ANALYTICAL_SYSTEM_PROMPT,
+        contents=contents,
+        use_ai=use_ai,
+        max_output_tokens=1300,
+    )
+
+
 def _chat_with_gemini(req: ChatRequest, audience_mode: str) -> dict[str, Any]:
     """Answer user follow-up questions strictly grounded in sanitized analysis_context."""
     clean_context = _sanitize_chat_context(req.analysis_context)
@@ -466,6 +555,7 @@ def _chat_with_gemini(req: ChatRequest, audience_mode: str) -> dict[str, Any]:
         if turn.content.strip()
     ]
     payload = {
+        "analysis_type": (req.analysis_type or "ftir").strip().lower(),
         "audience_mode": audience_mode,
         "audience_label": profile["label"],
         "audience_instruction": profile["instruction"],
@@ -554,6 +644,31 @@ def create_app() -> FastAPI:
             "gemini_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
         }
 
+    @app.post("/inspect-sheets")
+    async def inspect_sheets(file: UploadFile = File(...)) -> dict[str, Any]:
+        file_bytes = await file.read()
+        if len(file_bytes) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Dosya boyutu 5 MB sınırını aşıyor.")
+        fname = file.filename or "data.txt"
+        ext = Path(fname).suffix.lower()
+        try:
+            sheets = inspect_excel_sheets(file_bytes, fname)
+        except (UnsupportedSpectrumFormatError, SpectrumParseError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {
+            "filename": fname,
+            "is_excel": ext in {".xlsx", ".xls"},
+            "sheets": sheets,
+        }
+
+    @app.get("/reference/{ref_index}")
+    def get_reference(ref_index: int) -> dict[str, Any]:
+        analyzer = get_analyzer()
+        try:
+            return analyzer.get_reference_spectrum(ref_index)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=f"Referans bulunamadı: {ref_index}") from exc
+
     @app.post("/analyze")
     async def analyze(
         request: Request,
@@ -561,29 +676,34 @@ def create_app() -> FastAPI:
         sample_note: str = Form(""),
         use_ai: bool = Form(True),
         audience_mode: str = Form("student"),
+        sheet_name: str | None = Form(None),
+        peak_sensitivity: str = Form("medium"),
     ) -> dict[str, Any]:
         normalized_mode = _normalize_audience_mode(audience_mode)
-        if use_ai:
-            rate_limiter.check_and_record(_get_client_ip(request))
-
+        clean_sheet = (sheet_name or "").strip() or None
         file_bytes = await file.read()
         if len(file_bytes) > MAX_UPLOAD_BYTES:
             raise HTTPException(
                 status_code=413,
                 detail="Dosya boyutu 5 MB sınırını aşıyor.",
             )
+        if use_ai:
+            rate_limiter.check_and_record(_get_client_ip(request))
 
         analyzer = get_analyzer()
         try:
             result = analyzer.analyze_bytes(
                 file_bytes=file_bytes,
                 filename=file.filename or "spectrum.txt",
+                sheet_name=clean_sheet,
+                peak_sensitivity=peak_sensitivity,
             )
         except (UnsupportedSpectrumFormatError, SpectrumParseError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         result["sample_note"] = sample_note.strip()
         result["audience_mode"] = normalized_mode
+        result["peak_sensitivity"] = (peak_sensitivity or "medium").strip().lower()
         result["ai_interpretation"] = _interpret_with_gemini(
             result,
             sample_note=sample_note,
@@ -599,6 +719,7 @@ def create_app() -> FastAPI:
         sample_note: str = Form(""),
         audience_mode: str = Form("student"),
         use_ai: bool = Form(True),
+        sheet_names: str = Form(""),
     ) -> dict[str, Any]:
         normalized_mode = _normalize_audience_mode(audience_mode)
         if not (2 <= len(files) <= 3):
@@ -606,8 +727,15 @@ def create_app() -> FastAPI:
                 status_code=400,
                 detail="Çoklu karşılaştırma için lütfen 2 veya 3 adet spektrum dosyası yükleyin.",
             )
-        if use_ai:
-            rate_limiter.check_and_record(_get_client_ip(request))
+
+        parsed_sheets: list[str | None] | None = None
+        if sheet_names.strip():
+            try:
+                loaded_s = json.loads(sheet_names)
+                if isinstance(loaded_s, list):
+                    parsed_sheets = [(str(s).strip() or None) if s is not None else None for s in loaded_s]
+            except json.JSONDecodeError:
+                parsed_sheets = [(s.strip() or None) for s in sheet_names.split(",")]
 
         file_items: list[tuple[str, bytes]] = []
         for idx, upload in enumerate(files, start=1):
@@ -619,9 +747,12 @@ def create_app() -> FastAPI:
                 )
             file_items.append((upload.filename or f"spectrum_{idx}.txt", content))
 
+        if use_ai:
+            rate_limiter.check_and_record(_get_client_ip(request))
+
         analyzer = get_analyzer()
         try:
-            result = analyzer.compare_spectra(file_items)
+            result = analyzer.compare_spectra(file_items, sheet_names=parsed_sheets)
         except (UnsupportedSpectrumFormatError, SpectrumParseError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -634,6 +765,128 @@ def create_app() -> FastAPI:
             use_ai=use_ai,
         )
         return result
+
+    async def _run_analytical_endpoint(
+        request: Request,
+        file: UploadFile,
+        sample_note: str,
+        audience_mode: str,
+        use_ai: bool,
+        runner_fn: Any,
+        **runner_kwargs: Any,
+    ) -> dict[str, Any]:
+        normalized_mode = _normalize_audience_mode(audience_mode)
+        file_bytes = await file.read()
+        if len(file_bytes) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Dosya boyutu 5 MB sınırını aşıyor.")
+        if use_ai:
+            rate_limiter.check_and_record(_get_client_ip(request))
+        try:
+            result = runner_fn(
+                file_bytes=file_bytes,
+                filename=file.filename or "data.txt",
+                **runner_kwargs,
+            )
+        except (UnsupportedSpectrumFormatError, SpectrumParseError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        result["sample_note"] = sample_note.strip()
+        result["audience_mode"] = normalized_mode
+        result["ai_interpretation"] = _interpret_analytical_with_gemini(
+            result,
+            sample_note=sample_note,
+            audience_mode=normalized_mode,
+            use_ai=use_ai,
+        )
+        return result
+
+    @app.post("/analyze/uvvis")
+    async def analyze_uvvis(
+        request: Request,
+        file: UploadFile = File(...),
+        sheet_name: str | None = Form(None),
+        transition_type: str = Form("direct"),
+        sample_note: str = Form(""),
+        audience_mode: str = Form("student"),
+        use_ai: bool = Form(True),
+    ) -> dict[str, Any]:
+        return await _run_analytical_endpoint(
+            request=request,
+            file=file,
+            sample_note=sample_note,
+            audience_mode=audience_mode,
+            use_ai=use_ai,
+            runner_fn=analyze_uvvis_bytes,
+            sheet_name=(sheet_name or "").strip() or None,
+            transition_type=transition_type,
+        )
+
+    @app.post("/analyze/xrd")
+    async def analyze_xrd(
+        request: Request,
+        file: UploadFile = File(...),
+        sheet_name: str | None = Form(None),
+        anode: str = Form("Cu"),
+        shape_factor_k: float = Form(0.9),
+        peak_sensitivity: str = Form("medium"),
+        sample_note: str = Form(""),
+        audience_mode: str = Form("student"),
+        use_ai: bool = Form(True),
+    ) -> dict[str, Any]:
+        return await _run_analytical_endpoint(
+            request=request,
+            file=file,
+            sample_note=sample_note,
+            audience_mode=audience_mode,
+            use_ai=use_ai,
+            runner_fn=analyze_xrd_bytes,
+            sheet_name=(sheet_name or "").strip() or None,
+            anode=anode,
+            shape_factor_k=shape_factor_k,
+            peak_sensitivity=peak_sensitivity,
+        )
+
+    @app.post("/analyze/tga")
+    async def analyze_tga(
+        request: Request,
+        file: UploadFile = File(...),
+        sheet_name: str | None = Form(None),
+        mode: str = Form("tga"),
+        sample_note: str = Form(""),
+        audience_mode: str = Form("student"),
+        use_ai: bool = Form(True),
+    ) -> dict[str, Any]:
+        return await _run_analytical_endpoint(
+            request=request,
+            file=file,
+            sample_note=sample_note,
+            audience_mode=audience_mode,
+            use_ai=use_ai,
+            runner_fn=analyze_tga_bytes,
+            sheet_name=(sheet_name or "").strip() or None,
+            mode=mode,
+        )
+
+    @app.post("/analyze/chromatography")
+    async def analyze_chromatography(
+        request: Request,
+        file: UploadFile = File(...),
+        sheet_name: str | None = Form(None),
+        peak_sensitivity: str = Form("medium"),
+        sample_note: str = Form(""),
+        audience_mode: str = Form("student"),
+        use_ai: bool = Form(True),
+    ) -> dict[str, Any]:
+        return await _run_analytical_endpoint(
+            request=request,
+            file=file,
+            sample_note=sample_note,
+            audience_mode=audience_mode,
+            use_ai=use_ai,
+            runner_fn=analyze_chromatography_bytes,
+            sheet_name=(sheet_name or "").strip() or None,
+            peak_sensitivity=peak_sensitivity,
+        )
 
     @app.post("/chat")
     async def chat(request: Request, req: ChatRequest) -> dict[str, Any]:

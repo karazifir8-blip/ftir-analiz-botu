@@ -5,7 +5,6 @@ const API_BASE_URL = IS_LOCAL_HOST
   ? "http://127.0.0.1:8000"
   : PROD_API_URL || "http://127.0.0.1:8000";
 
-const COMPARE_COLORS = ["#0f5298", "#0d9488", "#d97706"];
 const FETCH_TIMEOUT_MS = 90000;
 const HEALTH_TIMEOUT_MS = 65000;
 
@@ -33,10 +32,54 @@ const IR_REGIONS = [
   { x0: 400, x1: 1450, label: "Parmak İzi", fill: "rgba(100, 116, 139, 0.08)" },
 ];
 
-// DOM references
+const QUICK_PROMPTS_BY_MODULE = {
+  ftir: [
+    "Bu sonucu deney raporumun 'Tartışma' kısmına nasıl yazarım?",
+    "Sınıf tahmini ile referans kütüphane eşleşmesi neden böyle çıktı?",
+    "Numunemde safsızlık, nem veya tepkimeye girmemiş madde izi var mı?",
+    "Bu sonucu doğrulamak için hangi tamamlayıcı analizi yapmalıyım?",
+  ],
+  uvvis: [
+    "Bulunan Tauc optik bant aralığı (Eg) ne anlama geliyor?",
+    "λmax soğurma pikini hangi elektronik geçişler (π→π*, n→π*, yük transferi) oluşturuyor olabilir?",
+    "Bu UV-Vis & Tauc sonucunu raporumun Tartışma kısmına nasıl yazarım?",
+    "Bant aralığını doğrulamak için hangi tamamlayıcı analizleri yapmalıyım?",
+  ],
+  xrd: [
+    "Hesaplanan Bragg d-aralıkları ve kristalit boyutu (D) neye işaret ediyor?",
+    "Bu numune kristal yapıda mı yoksa amorf katkı içeriyor mu?",
+    "Bu XRD sonucunu tez veya makale tartışmasına nasıl yazarım?",
+    "Faz saflığını doğrulamak için hangi tamamlayıcı analizi önerirsin?",
+  ],
+  tga: [
+    "Gözlenen kütle kaybı basamakları (DTG pikleri) kimyasal olarak neye karşılık geliyor olabilir?",
+    "Son kalıntı yüzdesi (% kül) malzemenin termal kararlılığı hakkında ne söylüyor?",
+    "Bu termal analiz bulgularını deney raporumun Tartışma kısmına nasıl yazarım?",
+    "Termal bozunma ürünlerini doğrulamak için hangi ek analizi yapmalıyım?",
+  ],
+  chromatography: [
+    "Ana pik yüzdesi (%) ve ayırma gücü (Rs) yöntem performansı açısından ne ifade ediyor?",
+    "Küçük pikler olası safsızlık veya bozunma ürünü olabilir mi?",
+    "Bu kromatografi sonucunu raporumun Tartışma kısmına nasıl yazarım?",
+    "Bu piklerin kimliğini kesinleştirmek için hangi ek tekniği kullanmalıyım?",
+  ],
+};
+
+// DOM References
 const themeToggleBtn = document.getElementById("theme-toggle-btn");
 const themeIconMoon = document.getElementById("theme-icon-moon");
 const themeIconSun = document.getElementById("theme-icon-sun");
+const apiStatusBadge = document.getElementById("api-status-badge");
+const apiStatusText = document.getElementById("api-status-text");
+
+const modulePills = document.querySelectorAll(".module-pill");
+const modulePanels = {
+  ftir: document.getElementById("module-ftir"),
+  uvvis: document.getElementById("module-uvvis"),
+  xrd: document.getElementById("module-xrd"),
+  tga: document.getElementById("module-tga"),
+  chromatography: document.getElementById("module-chromatography"),
+};
 
 const tabButtons = document.querySelectorAll(".tab-btn");
 const singlePane = document.getElementById("single-pane");
@@ -49,26 +92,42 @@ const dropFileCard = document.getElementById("drop-file-card");
 const selectedFileExt = document.getElementById("selected-file-ext");
 const selectedFileName = document.getElementById("selected-file-name");
 const selectedFileLabel = document.getElementById("selected-file-label");
+const singleSheetWrap = document.getElementById("single-sheet-wrap");
+const singleSheetSelect = document.getElementById("single-sheet-select");
 const sampleNoteInput = document.getElementById("sample-note");
 const audienceSelect = document.getElementById("audience-mode");
+const peakSensitivitySelect = document.getElementById("peak-sensitivity");
 const useAiCheckbox = document.getElementById("use-ai-checkbox");
 const analyzeBtn = document.getElementById("analyze-btn");
 const errorBanner = document.getElementById("error-banner");
 const loadingBanner = document.getElementById("loading-banner");
 const resultsSection = document.getElementById("results-section");
-const apiStatusBadge = document.getElementById("api-status-badge");
-const apiStatusText = document.getElementById("api-status-text");
 
+const ftirCoordBadge = document.getElementById("ftir-coord-badge");
 const peaksFilterInput = document.getElementById("peaks-filter-input");
 const toggleIrRegionsBtn = document.getElementById("toggle-ir-regions-btn");
+const ftirInvertYBtn = document.getElementById("ftir-invert-y-btn");
+const ftirManualPinBtn = document.getElementById("ftir-manual-pin-btn");
+const ftirClearPinsBtn = document.getElementById("ftir-clear-pins-btn");
+const ftirGridBtn = document.getElementById("ftir-grid-btn");
+const ftirPubBtn = document.getElementById("ftir-pub-btn");
 const downloadPlotPngBtn = document.getElementById("download-plot-png-btn");
+const downloadPlotSvgBtn = document.getElementById("download-plot-svg-btn");
 const copyAiBtn = document.getElementById("copy-ai-btn");
 const copyThesisBtn = document.getElementById("copy-thesis-btn");
+
+const mirrorPlotCard = document.getElementById("mirror-plot-card");
+const mirrorTitleEl = document.getElementById("mirror-title");
+const mirrorSubtitleEl = document.getElementById("mirror-subtitle");
+const mirrorCloseBtn = document.getElementById("mirror-close-btn");
+const mirrorPngBtn = document.getElementById("mirror-png-btn");
+const mirrorSvgBtn = document.getElementById("mirror-svg-btn");
 
 const compareFileInput = document.getElementById("compare-file-input");
 const compareDropZone = document.getElementById("compare-drop-zone");
 const compareSelectedLabel = document.getElementById("compare-selected-label");
 const compareFileChips = document.getElementById("compare-file-chips");
+const compareSheetsWrap = document.getElementById("compare-sheets-wrap");
 const compareSampleNoteInput = document.getElementById("compare-sample-note");
 const compareAudienceSelect = document.getElementById("compare-audience-mode");
 const compareUseAiCheckbox = document.getElementById("compare-use-ai-checkbox");
@@ -77,13 +136,19 @@ const compareClearBtn = document.getElementById("compare-clear-btn");
 const compareErrorBanner = document.getElementById("compare-error-banner");
 const compareLoadingBanner = document.getElementById("compare-loading-banner");
 const compareResultsSection = document.getElementById("compare-results-section");
+const compareCoordBadge = document.getElementById("compare-coord-badge");
 const compareIrRegionsBtn = document.getElementById("compare-ir-regions-btn");
+const compareInvertYBtn = document.getElementById("compare-invert-y-btn");
+const compareGridBtn = document.getElementById("compare-grid-btn");
+const comparePubBtn = document.getElementById("compare-pub-btn");
 const comparePlotPngBtn = document.getElementById("compare-plot-png-btn");
+const comparePlotSvgBtn = document.getElementById("compare-plot-svg-btn");
 const copyCompareAiBtn = document.getElementById("copy-compare-ai-btn");
 const copyCompareThesisBtn = document.getElementById("copy-compare-thesis-btn");
 
 const chatCard = document.getElementById("chat-card");
 const chatContextBadge = document.getElementById("chat-context-badge");
+const quickPromptsContainer = document.getElementById("quick-prompts-container");
 const chatMessagesEl = document.getElementById("chat-messages");
 const chatErrorBanner = document.getElementById("chat-error-banner");
 const chatForm = document.getElementById("chat-form");
@@ -91,29 +156,53 @@ const chatInput = document.getElementById("chat-input");
 const chatSendBtn = document.getElementById("chat-send-btn");
 const chatClearBtn = document.getElementById("chat-clear-btn");
 
+// Application state
+let activeModule = "ftir";
 let activeTab = "single";
+
 let selectedFile = null;
 let lastResult = null;
 let currentView = "als";
 let currentZoom = "full";
 let showIrRegionsSingle = false;
+let ftirInvertY = false;
+let ftirShowGrid = true;
+let ftirPubMode = false;
+let ftirManualPinActive = false;
+let manualPins = [];
 let selectedPeakWn = null;
 
+let activeMirrorRef = null;
+let mirrorMode = "mirror";
+
 let compareFiles = [];
+let compareSheetSelections = {};
 let lastCompareResult = null;
 let currentCompareView = "als_corrected";
+let currentCompareLayout = "overlay";
 let currentCompareZoom = "full";
 let showIrRegionsCompare = false;
+let compareInvertY = false;
+let compareShowGrid = true;
+let comparePubMode = false;
 
-let chatHistoryByTab = { single: [], compare: [] };
-let chatPendingByTab = { single: false, compare: false };
+const moduleResults = { uvvis: null, xrd: null, tga: null, chromatography: null };
+const chatHistoryByKey = {
+  ftir_single: [],
+  ftir_compare: [],
+  uvvis: [],
+  xrd: [],
+  tga: [],
+  chromatography: [],
+};
+const chatPendingByKey = {};
 
 let cachedRefCount = null;
 let systemIsReady = false;
 let healthRetryCount = 0;
 let healthRetryTimer = null;
 
-/* ------------------ Utility Helpers ------------------ */
+/* ------------------ Utilities ------------------ */
 function escapeHtml(str) {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
@@ -124,8 +213,7 @@ function escapeHtml(str) {
 }
 
 function translateChemClass(cls) {
-  if (!cls) return "-";
-  return CLASS_LABELS_TR[cls] || cls;
+  return cls ? CLASS_LABELS_TR[cls] || cls : "-";
 }
 
 function localizeClassMentions(text) {
@@ -172,8 +260,7 @@ function renderSafeMarkdown(mdText) {
     }
     if (/^#{1,4}\s+/.test(line)) {
       closeList();
-      const txt = line.replace(/^#{1,4}\s+/, "");
-      html += `<h4>${formatInlineMarkdown(txt)}</h4>`;
+      html += `<h4>${formatInlineMarkdown(line.replace(/^#{1,4}\s+/, ""))}</h4>`;
     } else if (/^[-*]\s+/.test(line)) {
       if (listTag !== "ul") {
         closeList();
@@ -201,13 +288,7 @@ async function copyTextWithFeedback(btnEl, text, originalLabel) {
   if (!text) return;
   try {
     await navigator.clipboard.writeText(text);
-    const prev = originalLabel || btnEl.textContent;
-    btnEl.textContent = "Kopyalandı ✓";
-    setTimeout(() => {
-      btnEl.textContent = prev;
-    }, 1800);
   } catch {
-    // Fallback textarea copy if clipboard API blocked
     const ta = document.createElement("textarea");
     ta.value = text;
     ta.style.position = "fixed";
@@ -216,18 +297,18 @@ async function copyTextWithFeedback(btnEl, text, originalLabel) {
     ta.select();
     try {
       document.execCommand("copy");
-      const prev = originalLabel || btnEl.textContent;
-      btnEl.textContent = "Kopyalandı ✓";
-      setTimeout(() => {
-        btnEl.textContent = prev;
-      }, 1800);
     } finally {
       document.body.removeChild(ta);
     }
   }
+  const prev = originalLabel || btnEl.textContent;
+  btnEl.textContent = "Kopyalandı ✓";
+  setTimeout(() => {
+    btnEl.textContent = prev;
+  }, 1800);
 }
 
-/* ------------------ Theme Management ------------------ */
+/* ------------------ Theme & Status ------------------ */
 function getActiveTheme() {
   return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
 }
@@ -242,24 +323,12 @@ function applyTheme(theme) {
   try {
     localStorage.setItem("ftir_theme", safeTheme);
   } catch {
-    // ignore storage restriction
+    // ignore
   }
   if (lastResult) renderSpectrumPlot(lastResult);
   if (lastCompareResult) renderComparePlot(lastCompareResult);
-}
-
-function getPlotlyTheme() {
-  const isDark = getActiveTheme() === "dark";
-  return {
-    paperBg: isDark ? "#11192a" : "#ffffff",
-    plotBg: isDark ? "#0f172a" : "#ffffff",
-    gridColor: isDark ? "#1e293b" : "#e2e8f0",
-    fontColor: isDark ? "#e2e8f0" : "#1e293b",
-    lineColor: isDark ? "#38bdf8" : "#0f5298",
-    peakColor: isDark ? "#fb7185" : "#dc2626",
-    peakTextColor: isDark ? "#fda4af" : "#b91c1c",
-    regionLabelColor: isDark ? "#cbd5e1" : "#334155",
-  };
+  if (activeMirrorRef && lastResult) renderCurrentMirrorPlot();
+  if (window.LabAnalytical) window.LabAnalytical.redrawAll();
 }
 
 if (themeToggleBtn) {
@@ -270,14 +339,11 @@ if (themeToggleBtn) {
 
 try {
   const savedTheme = localStorage.getItem("ftir_theme");
-  if (savedTheme === "dark" || savedTheme === "light") {
-    applyTheme(savedTheme);
-  }
+  if (savedTheme === "dark" || savedTheme === "light") applyTheme(savedTheme);
 } catch {
   // ignore
 }
 
-/* ------------------ Status Pill & Silent Background Retry ------------------ */
 function updateReferenceMetadataTexts(refCount) {
   if (!refCount || Number(refCount) <= 0) return;
   const refFormatted = Number(refCount).toLocaleString("tr-TR");
@@ -288,7 +354,7 @@ function updateReferenceMetadataTexts(refCount) {
   const footerRefEl = document.getElementById("footer-ref-summary");
   if (footerRefEl) {
     footerRefEl.textContent =
-      `FTIR Spektroskopi & Kemometri Laboratuvarı • ${refFormatted} açık erişimli referans spektrumu • ` +
+      `Spektroskopi & Analitik Karakterizasyon Platformu • ${refFormatted} açık erişimli FTIR referansı • ` +
       "Yüklenen ölçüm verileri oturum dışında saklanmaz.";
   }
 }
@@ -316,6 +382,13 @@ function setStatusReady(refCount) {
   }
 }
 
+function markSystemReady() {
+  if (!systemIsReady) {
+    setStatusReady(cachedRefCount);
+    if (!cachedRefCount) checkApiHealth(true);
+  }
+}
+
 async function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
   const controller = new AbortController();
   const timerId = setTimeout(() => controller.abort(), timeoutMs);
@@ -324,8 +397,7 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS)
   } catch (err) {
     if (err && err.name === "AbortError") {
       throw new Error(
-        `İşlem ${Math.round(timeoutMs / 1000)} saniye içinde tamamlanamadı. ` +
-          "Sistem ilk açılışta hazırlanıyor olabilir; lütfen birkaç saniye sonra tekrar deneyin."
+        `İşlem ${Math.round(timeoutMs / 1000)} saniye içinde tamamlanamadı. Lütfen tekrar deneyin.`
       );
     }
     throw err;
@@ -343,7 +415,7 @@ async function checkApiHealth(silentRetry = false) {
 
   try {
     const resp = await fetchWithTimeout(`${API_BASE_URL}/health`, {}, HEALTH_TIMEOUT_MS);
-    if (!resp.ok) throw new Error("Health not ready");
+    if (!resp.ok) throw new Error("Not ready");
     const data = await resp.json();
     setStatusReady(data.n_reference_spectra);
   } catch {
@@ -358,7 +430,34 @@ async function checkApiHealth(silentRetry = false) {
   }
 }
 
-/* ------------------ Stepped Loading Indicator ------------------ */
+/* ------------------ Excel Multi-Sheet Inspector ------------------ */
+async function inspectExcelSheets(file) {
+  const ext = (file?.name || "").split(".").pop().toLowerCase();
+  if (ext !== "xlsx" && ext !== "xls") return [];
+  const fd = new FormData();
+  fd.append("file", file);
+  try {
+    const resp = await fetchWithTimeout(`${API_BASE_URL}/inspect-sheets`, { method: "POST", body: fd }, 25000);
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    return Array.isArray(data.sheets) ? data.sheets : [];
+  } catch {
+    return [];
+  }
+}
+
+async function inspectExcelSheetsForSelect(file, wrapEl, selectEl) {
+  if (!wrapEl || !selectEl) return;
+  wrapEl.classList.add("hidden");
+  selectEl.innerHTML = "";
+  const sheets = await inspectExcelSheets(file);
+  if (sheets.length >= 2) {
+    selectEl.innerHTML = sheets.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
+    wrapEl.classList.remove("hidden");
+  }
+}
+
+/* ------------------ Stepped Loader ------------------ */
 function startStepper(stepperEl) {
   if (!stepperEl) return [];
   stepperEl.classList.remove("hidden");
@@ -389,14 +488,31 @@ function stopStepper(stepperEl, timers) {
   if (stepperEl) stepperEl.classList.add("hidden");
 }
 
-/* ------------------ Tab Switching ------------------ */
+/* ------------------ Module & Tab Navigation ------------------ */
+function switchModule(modKey) {
+  activeModule = modKey;
+  modulePills.forEach((pill) => {
+    const on = pill.dataset.module === modKey;
+    pill.classList.toggle("active", on);
+    pill.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  Object.entries(modulePanels).forEach(([k, panel]) => {
+    if (panel) panel.classList.toggle("hidden", k !== modKey);
+  });
+  refreshChatVisibility();
+}
+
+modulePills.forEach((pill) => {
+  pill.addEventListener("click", () => switchModule(pill.dataset.module));
+});
+
 tabButtons.forEach((btn) => {
   btn.addEventListener("click", () => {
     activeTab = btn.dataset.tab;
     tabButtons.forEach((b) => {
-      const isSelected = b === btn;
-      b.classList.toggle("active", isSelected);
-      b.setAttribute("aria-selected", isSelected ? "true" : "false");
+      const on = b === btn;
+      b.classList.toggle("active", on);
+      b.setAttribute("aria-selected", on ? "true" : "false");
     });
     singlePane.classList.toggle("hidden", activeTab !== "single");
     comparePane.classList.toggle("hidden", activeTab !== "compare");
@@ -411,20 +527,19 @@ compareAudienceSelect.addEventListener("change", () => {
   audienceSelect.value = compareAudienceSelect.value;
 });
 
-/* ------------------ Single Mode Upload & Analysis ------------------ */
+/* ------------------ Single FTIR Mode ------------------ */
 function setSelectedFile(file) {
   selectedFile = file;
   const extMatch = (file.name || "").match(/\.([^.]+)$/);
   const ext = extMatch ? extMatch[1].toUpperCase() : "DOSYA";
   if (selectedFileExt) selectedFileExt.textContent = ext;
   if (selectedFileName) selectedFileName.textContent = file.name;
-  if (selectedFileLabel) {
-    selectedFileLabel.textContent = `${(file.size / 1024).toFixed(1)} KB • Analiz için hazır`;
-  }
-  if (dropEmptyState) dropEmptyState.classList.add("hidden");
-  if (dropFileCard) dropFileCard.classList.remove("hidden");
+  if (selectedFileLabel) selectedFileLabel.textContent = `${(file.size / 1024).toFixed(1)} KB • Analiz için hazır`;
+  dropEmptyState?.classList.add("hidden");
+  dropFileCard?.classList.remove("hidden");
   analyzeBtn.disabled = false;
   errorBanner.classList.add("hidden");
+  inspectExcelSheetsForSelect(file, singleSheetWrap, singleSheetSelect);
 }
 
 dropZone.addEventListener("click", () => fileInput.click());
@@ -445,14 +560,12 @@ dropZone.addEventListener("dragleave", () => dropZone.classList.remove("drag-ove
 dropZone.addEventListener("drop", (e) => {
   e.preventDefault();
   dropZone.classList.remove("drag-over");
-  if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-    setSelectedFile(e.dataTransfer.files[0]);
-  }
+  if (e.dataTransfer.files && e.dataTransfer.files[0]) setSelectedFile(e.dataTransfer.files[0]);
 });
 
-document.querySelectorAll(".toggle-btn").forEach((btn) => {
+document.querySelectorAll(".toggle-btn[data-view]").forEach((btn) => {
   btn.addEventListener("click", () => {
-    document.querySelectorAll(".toggle-btn").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".toggle-btn[data-view]").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     currentView = btn.dataset.view;
     if (lastResult) renderSpectrumPlot(lastResult);
@@ -478,17 +591,63 @@ if (toggleIrRegionsBtn) {
   });
 }
 
+if (ftirInvertYBtn) {
+  ftirInvertYBtn.addEventListener("click", () => {
+    ftirInvertY = !ftirInvertY;
+    ftirInvertYBtn.setAttribute("aria-pressed", ftirInvertY ? "true" : "false");
+    ftirInvertYBtn.classList.toggle("active", ftirInvertY);
+    if (lastResult) renderSpectrumPlot(lastResult);
+  });
+}
+
+if (ftirGridBtn) {
+  ftirGridBtn.addEventListener("click", () => {
+    ftirShowGrid = !ftirShowGrid;
+    ftirGridBtn.setAttribute("aria-pressed", ftirShowGrid ? "true" : "false");
+    ftirGridBtn.classList.toggle("active", ftirShowGrid);
+    if (lastResult) renderSpectrumPlot(lastResult);
+  });
+}
+
+if (ftirPubBtn) {
+  ftirPubBtn.addEventListener("click", () => {
+    ftirPubMode = !ftirPubMode;
+    ftirPubBtn.setAttribute("aria-pressed", ftirPubMode ? "true" : "false");
+    ftirPubBtn.classList.toggle("active", ftirPubMode);
+    if (lastResult) renderSpectrumPlot(lastResult);
+  });
+}
+
+if (ftirManualPinBtn) {
+  ftirManualPinBtn.addEventListener("click", () => {
+    ftirManualPinActive = !ftirManualPinActive;
+    ftirManualPinBtn.setAttribute("aria-pressed", ftirManualPinActive ? "true" : "false");
+    ftirManualPinBtn.classList.toggle("active", ftirManualPinActive);
+    document.getElementById("spectrum-plot")?.classList.toggle("plot-manual-pin", ftirManualPinActive);
+  });
+}
+
+if (ftirClearPinsBtn) {
+  ftirClearPinsBtn.addEventListener("click", () => {
+    manualPins = [];
+    ftirClearPinsBtn.classList.add("hidden");
+    if (lastResult) renderSpectrumPlot(lastResult);
+  });
+}
+
 if (downloadPlotPngBtn) {
   downloadPlotPngBtn.addEventListener("click", () => {
-    if (!lastResult || typeof Plotly === "undefined") return;
+    if (!lastResult) return;
     const base = (lastResult.file_info?.filename || "ftir_spektrum").replace(/\.[^/.]+$/, "");
-    Plotly.downloadImage("spectrum-plot", {
-      format: "png",
-      width: 1400,
-      height: 680,
-      scale: 2,
-      filename: `${base}_ftir_grafik`,
-    });
+    window.LabPlot?.downloadImage("spectrum-plot", "png", `${base}_ftir_grafik`);
+  });
+}
+
+if (downloadPlotSvgBtn) {
+  downloadPlotSvgBtn.addEventListener("click", () => {
+    if (!lastResult) return;
+    const base = (lastResult.file_info?.filename || "ftir_spektrum").replace(/\.[^/.]+$/, "");
+    window.LabPlot?.downloadImage("spectrum-plot", "svg", `${base}_ftir_vektorel`);
   });
 }
 
@@ -503,6 +662,10 @@ async function runAnalysis() {
   formData.append("file", selectedFile);
   formData.append("sample_note", sampleNoteInput.value || "");
   formData.append("audience_mode", audienceSelect.value || "student");
+  formData.append("peak_sensitivity", peakSensitivitySelect?.value || "medium");
+  if (singleSheetWrap && !singleSheetWrap.classList.contains("hidden") && singleSheetSelect?.value) {
+    formData.append("sheet_name", singleSheetSelect.value);
+  }
   formData.append("use_ai", useAiCheckbox.checked ? "true" : "false");
 
   try {
@@ -514,15 +677,16 @@ async function runAnalysis() {
     if (!resp.ok) {
       throw new Error(payload.detail || `İstek tamamlanamadı (Kod: ${resp.status})`);
     }
-    if (!systemIsReady) {
-      setStatusReady(cachedRefCount);
-      if (!cachedRefCount) checkApiHealth(true);
-    }
+    markSystemReady();
     lastResult = payload;
     selectedPeakWn = null;
+    manualPins = [];
+    activeMirrorRef = null;
+    mirrorPlotCard?.classList.add("hidden");
+    ftirClearPinsBtn?.classList.add("hidden");
     currentZoom = "full";
     updateZoomButtonStates(".zoom-group [data-zoom]", "zoom", "full");
-    chatHistoryByTab.single = [];
+    chatHistoryByKey.ftir_single = [];
     renderResults(payload);
     refreshChatVisibility();
   } catch (err) {
@@ -544,9 +708,7 @@ function updateZoomButtonStates(selector, dataKey, activeVal) {
 }
 
 function buildIrRegionDecorations(wnArr, showRegions, theme) {
-  if (!showRegions || !wnArr || wnArr.length === 0) {
-    return { shapes: [], annotations: [] };
-  }
+  if (!showRegions || !wnArr || wnArr.length === 0) return { shapes: [], annotations: [] };
   const minW = Math.min(...wnArr);
   const maxW = Math.max(...wnArr);
   const shapes = [];
@@ -592,14 +754,13 @@ function buildNonOverlappingPeakTraces(peaks, peakYField, markerTextPos, theme) 
     return scoreB - scoreA;
   });
 
-  const topMarkers = strongSorted.slice(0, 22).sort((a, b) => b.wavenumber_cm1 - a.wavenumber_cm1);
+  const topMarkers = strongSorted.slice(0, 26).sort((a, b) => b.wavenumber_cm1 - a.wavenumber_cm1);
   const labeledSet = new Set();
   const placedWns = [];
   const minGapCm1 = 92;
 
-  // Greedily pick labels for strongest peaks keeping minimum spacing to prevent text collisions
   for (const p of strongSorted) {
-    if (placedWns.length >= 12) break;
+    if (placedWns.length >= 14) break;
     if (placedWns.every((w) => Math.abs(w - p.wavenumber_cm1) >= minGapCm1)) {
       labeledSet.add(p.wavenumber_cm1);
       placedWns.push(p.wavenumber_cm1);
@@ -616,37 +777,22 @@ function buildNonOverlappingPeakTraces(peaks, peakYField, markerTextPos, theme) 
       text: topMarkers.map((p) => (labeledSet.has(p.wavenumber_cm1) ? `${p.wavenumber_cm1}` : "")),
       textposition: markerTextPos,
       textfont: { size: 10.5, color: theme.peakTextColor },
-      hovertext: topMarkers.map(
-        (p) => `${p.wavenumber_cm1} cm⁻¹ (${p.strength})<br>${p.ir_region || ""}`
-      ),
+      hovertext: topMarkers.map((p) => `${p.wavenumber_cm1} cm⁻¹ (${p.strength})<br>${p.ir_region || ""}`),
       hoverinfo: "text+y",
       marker: { color: theme.peakColor, size: 7, symbol: "diamond" },
     },
   ];
 }
 
-function applyPlotZoom(plotId, rangeTuple, zoomMode) {
-  if (typeof Plotly === "undefined") return;
-  const minWn = Math.floor(rangeTuple[0]);
-  const maxWn = Math.ceil(rangeTuple[1]);
-  if (zoomMode === "functional") {
-    Plotly.relayout(plotId, { "xaxis.autorange": false, "xaxis.range": [Math.min(4000, maxWn), 1500] });
-  } else if (zoomMode === "fingerprint") {
-    Plotly.relayout(plotId, { "xaxis.autorange": false, "xaxis.range": [1500, minWn] });
-  } else {
-    Plotly.relayout(plotId, { "xaxis.autorange": "reversed" });
-  }
-}
-
 function renderSpectrumPlot(data) {
-  if (typeof Plotly === "undefined") return;
-  const theme = getPlotlyTheme();
+  if (!window.LabPlot) return;
+  const pal = window.LabPlot.getPalette(ftirPubMode);
   let wn = data.spectrum.wavenumbers_cm1;
   let yVals = data.spectrum.als_corrected;
   let yTitle = "ALS Düzeltilmiş Absorbans";
   let traceName = "ALS Düzeltilmiş";
   let peakYField = "intensity_als";
-  let markerTextPos = "top center";
+  let defaultPos = "top center";
 
   if (currentView === "raw") {
     yVals = data.spectrum.raw_absorbance;
@@ -658,14 +804,26 @@ function renderSpectrumPlot(data) {
     yTitle = "Ham Geçirgenlik (%T)";
     traceName = "Ham %T (Aşağı Yönlü)";
     peakYField = "intensity_transmittance_pct";
-    markerTextPos = "bottom center";
+    defaultPos = "bottom center";
   } else if (currentView === "snv") {
     wn = data.spectrum.grid_wavenumbers_cm1 || wn;
     yVals = data.spectrum.als_snv;
     yTitle = "ALS + SNV (Normalize)";
-    traceName = "ALS + SNV (Eğitim Izgarası)";
+    traceName = "ALS + SNV (Izgara)";
+    peakYField = null;
+  } else if (currentView === "second_derivative") {
+    yVals = data.spectrum.second_derivative || data.spectrum.als_corrected;
+    yTitle = "2. Türev (d²A / dν̃²)";
+    traceName = "Savitzky-Golay 2. Türev";
     peakYField = null;
   }
+
+  // Smartly flip peak label orientation whenever user activates Baş Aşağı (Y Ters)
+  const markerTextPos = ftirInvertY
+    ? defaultPos === "top center"
+      ? "bottom center"
+      : "top center"
+    : defaultPos;
 
   const traces = [
     {
@@ -674,12 +832,11 @@ function renderSpectrumPlot(data) {
       type: "scatter",
       mode: "lines",
       name: traceName,
-      line: { color: theme.lineColor, width: 2.1 },
+      line: { color: pal.primaryLine, width: ftirPubMode ? 2.3 : 2.1 },
     },
-    ...buildNonOverlappingPeakTraces(data.peaks, peakYField, markerTextPos, theme),
+    ...buildNonOverlappingPeakTraces(data.peaks, peakYField, markerTextPos, pal),
   ];
 
-  // Add focus ring trace when user clicks a peak row in Table 6
   if (selectedPeakWn !== null && peakYField && data.peaks) {
     const selPeak = data.peaks.find((p) => p.wavenumber_cm1 === selectedPeakWn);
     if (selPeak && selPeak[peakYField] !== undefined) {
@@ -697,63 +854,108 @@ function renderSpectrumPlot(data) {
     }
   }
 
-  const { shapes, annotations } = buildIrRegionDecorations(wn, showIrRegionsSingle, theme);
-
-  const minWn = Math.min(...wn);
-  const maxWn = Math.max(...wn);
-  let xaxisCfg = {
-    title: "Dalga Sayısı (cm⁻¹)",
-    autorange: "reversed",
-    gridcolor: theme.gridColor,
-    zerolinecolor: theme.gridColor,
-  };
-  if (selectedPeakWn !== null) {
-    xaxisCfg = {
-      title: "Dalga Sayısı (cm⁻¹)",
-      autorange: false,
-      range: [Math.min(maxWn, selectedPeakWn + 200), Math.max(minWn, selectedPeakWn - 200)],
-      gridcolor: theme.gridColor,
-      zerolinecolor: theme.gridColor,
-    };
-  } else if (currentZoom === "functional") {
-    xaxisCfg = {
-      title: "Dalga Sayısı (cm⁻¹)",
-      autorange: false,
-      range: [Math.min(4000, maxWn), 1500],
-      gridcolor: theme.gridColor,
-      zerolinecolor: theme.gridColor,
-    };
-  } else if (currentZoom === "fingerprint") {
-    xaxisCfg = {
-      title: "Dalga Sayısı (cm⁻¹)",
-      autorange: false,
-      range: [1500, minWn],
-      gridcolor: theme.gridColor,
-      zerolinecolor: theme.gridColor,
-    };
+  if (manualPins.length > 0) {
+    traces.push({
+      x: manualPins.map((p) => p.x),
+      y: manualPins.map((p) => p.y),
+      type: "scatter",
+      mode: "markers+text",
+      name: "Manuel Pikler",
+      text: manualPins.map((p) => `${p.x.toFixed(1)}`),
+      textposition: markerTextPos,
+      textfont: { size: 10.5, color: "#0d9488", family: "JetBrains Mono, monospace" },
+      marker: { color: "#0d9488", size: 9, symbol: "x" },
+    });
   }
 
-  const layout = {
-    margin: { t: showIrRegionsSingle ? 38 : 24, r: 20, b: 54, l: 64 },
-    font: { color: theme.fontColor, family: "Inter, sans-serif" },
-    xaxis: xaxisCfg,
-    yaxis: {
-      title: yTitle,
-      gridcolor: theme.gridColor,
-      zerolinecolor: theme.gridColor,
-    },
+  const { shapes, annotations } = buildIrRegionDecorations(wn, showIrRegionsSingle, pal);
+  const minWn = Math.min(...wn);
+  const maxWn = Math.max(...wn);
+
+  let xRange = null;
+  if (selectedPeakWn !== null) {
+    xRange = [Math.min(maxWn, selectedPeakWn + 200), Math.max(minWn, selectedPeakWn - 200)];
+  } else if (currentZoom === "functional") {
+    xRange = [Math.min(4000, maxWn), 1500];
+  } else if (currentZoom === "fingerprint") {
+    xRange = [1500, minWn];
+  }
+
+  window.LabPlot.render("spectrum-plot", traces, {
+    xTitle: "Dalga Sayısı (cm⁻¹)",
+    yTitle,
+    reverseX: true,
+    xRange,
+    invertY: ftirInvertY,
+    showGrid: ftirShowGrid,
+    pubMode: ftirPubMode,
+    topMargin: showIrRegionsSingle ? 40 : 28,
     shapes,
     annotations,
-    legend: { orientation: "h", y: 1.09 },
-    hovermode: "x unified",
-    paper_bgcolor: theme.paperBg,
-    plot_bgcolor: theme.plotBg,
-  };
+  });
 
-  Plotly.newPlot("spectrum-plot", traces, layout, { responsive: true, displaylogo: false });
+  if (ftirCoordBadge) ftirCoordBadge.textContent = "X: — cm⁻¹  |  Y: —";
+  window.LabPlot.attachCoordReadout("spectrum-plot", ftirCoordBadge, "cm⁻¹");
+  window.LabPlot.attachClickPin("spectrum-plot", (xVal, yVal) => {
+    if (!ftirManualPinActive) return;
+    manualPins.push({ x: xVal, y: yVal });
+    ftirClearPinsBtn?.classList.remove("hidden");
+    renderSpectrumPlot(lastResult);
+  });
 }
 
-/* ------------------ Results Rendering ------------------ */
+/* ------------------ Reference Mirror Plot ------------------ */
+function renderCurrentMirrorPlot() {
+  if (!activeMirrorRef || !lastResult || !window.LabPlot) return;
+  mirrorTitleEl.textContent = `Referans Ayna Grafiği — ${activeMirrorRef.label}`;
+  mirrorSubtitleEl.textContent =
+    `${translateChemClass(activeMirrorRef.chem_class)} • Kaynak: ${activeMirrorRef.source} • ` +
+    `Teknik: ${activeMirrorRef.technique || "-"}`;
+
+  window.LabPlot.renderMirrorPlot("mirror-plot", {
+    userWn: lastResult.spectrum.grid_wavenumbers_cm1 || lastResult.spectrum.wavenumbers_cm1,
+    userY: lastResult.spectrum.als_snv || lastResult.spectrum.als_corrected,
+    userLabel: lastResult.file_info?.filename || "Yüklenen Numune",
+    refWn: activeMirrorRef.wavenumbers_cm1,
+    refY: activeMirrorRef.als_snv_unit,
+    refLabel: activeMirrorRef.label,
+    mode: mirrorMode,
+    pubMode: ftirPubMode,
+    showGrid: ftirShowGrid,
+  });
+}
+
+async function openMirrorForMatch(refIndex) {
+  if (refIndex === undefined || refIndex === null || !lastResult) return;
+  try {
+    const resp = await fetchWithTimeout(`${API_BASE_URL}/reference/${Number(refIndex)}`, {}, 30000);
+    if (!resp.ok) throw new Error(`Referans verisi alınamadı (Kod: ${resp.status})`);
+    activeMirrorRef = await resp.json();
+    mirrorPlotCard.classList.remove("hidden");
+    renderCurrentMirrorPlot();
+    mirrorPlotCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } catch (err) {
+    errorBanner.textContent = err.message || "Referans eğrisi yüklenemedi.";
+    errorBanner.classList.remove("hidden");
+  }
+}
+
+document.querySelectorAll(".mirror-mode-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".mirror-mode-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    mirrorMode = btn.dataset.mmode;
+    renderCurrentMirrorPlot();
+  });
+});
+mirrorCloseBtn?.addEventListener("click", () => {
+  activeMirrorRef = null;
+  mirrorPlotCard?.classList.add("hidden");
+});
+mirrorPngBtn?.addEventListener("click", () => window.LabPlot?.downloadImage("mirror-plot", "png", "referans_ayna_grafik"));
+mirrorSvgBtn?.addEventListener("click", () => window.LabPlot?.downloadImage("mirror-plot", "svg", "referans_ayna_vektorel"));
+
+/* ------------------ FTIR Results Rendering ------------------ */
 function renderProbBars(probMap) {
   return Object.entries(probMap)
     .map(([cls, prob]) => {
@@ -774,11 +976,10 @@ function renderConfidenceGauge(ood) {
   const pctNum = Math.max(0, Math.min(100, simVal * 100));
   const pctStr = pctNum.toFixed(1);
   const thrPct = Math.round(Number(ood.threshold || 0.7) * 100);
-  const arcTotal = Math.PI * 95; // ~298.45
+  const arcTotal = Math.PI * 95;
   const arcDash = ((pctNum / 100) * arcTotal).toFixed(2);
   const strokeColor = pctNum >= thrPct ? "#10b981" : pctNum >= 55 ? "#f59e0b" : "#ef4444";
 
-  // Threshold marker coordinate on semi-circle centered at (120, 115), r=95
   const thrAngle = Math.PI * (1 - thrPct / 100);
   const tx1 = (120 + 87 * Math.cos(thrAngle)).toFixed(1);
   const ty1 = (115 - 87 * Math.sin(thrAngle)).toFixed(1);
@@ -794,21 +995,8 @@ function renderConfidenceGauge(ood) {
     <div class="gauge-card-body">
       <div class="gauge-wrap">
         <svg class="gauge-svg" viewBox="0 0 240 135" role="img" aria-label="Referans benzerlik göstergesi %${pctStr}">
-          <path
-            d="M 25 115 A 95 95 0 0 1 215 115"
-            fill="none"
-            stroke="var(--bar-bg)"
-            stroke-width="15"
-            stroke-linecap="round"
-          />
-          <path
-            d="M 25 115 A 95 95 0 0 1 215 115"
-            fill="none"
-            stroke="${strokeColor}"
-            stroke-width="15"
-            stroke-linecap="round"
-            stroke-dasharray="${arcDash} ${arcTotal.toFixed(2)}"
-          />
+          <path d="M 25 115 A 95 95 0 0 1 215 115" fill="none" stroke="var(--bar-bg)" stroke-width="15" stroke-linecap="round" />
+          <path d="M 25 115 A 95 95 0 0 1 215 115" fill="none" stroke="${strokeColor}" stroke-width="15" stroke-linecap="round" stroke-dasharray="${arcDash} ${arcTotal.toFixed(2)}" />
           <line x1="${tx1}" y1="${ty1}" x2="${tx2}" y2="${ty2}" stroke="var(--text-strong)" stroke-width="2.5" />
           <text x="120" y="96" text-anchor="middle" class="gauge-score-text">%${pctStr}</text>
           <text x="120" y="114" text-anchor="middle" class="gauge-sub-text">Kütüphane Kosinüs Benzerliği</text>
@@ -826,31 +1014,15 @@ function computeMoistureAndCo2Summary(data) {
   if (data.diagnostics) {
     const d = data.diagnostics;
     if (d.has_moisture_oh && d.has_co2_band) {
-      return {
-        value: "Nem (O–H) + CO₂ İzi",
-        sub: `O–H ~${d.moisture_peak_cm1} cm⁻¹ • CO₂ temizlendi`,
-        cls: "kpi-badge-warn",
-      };
+      return { value: "Nem (O–H) + CO₂ İzi", sub: `O–H ~${d.moisture_peak_cm1} cm⁻¹ • CO₂ temizlendi`, cls: "kpi-badge-warn" };
     }
     if (d.has_moisture_oh) {
-      return {
-        value: "Nem / O–H Bandı",
-        sub: `Geniş bant ~${d.moisture_peak_cm1} cm⁻¹`,
-        cls: "kpi-badge-warn",
-      };
+      return { value: "Nem / O–H Bandı", sub: `Geniş bant ~${d.moisture_peak_cm1} cm⁻¹`, cls: "kpi-badge-warn" };
     }
     if (d.has_co2_band) {
-      return {
-        value: "CO₂ İzi Arındırıldı",
-        sub: "~2350 cm⁻¹ atmosferik bant düzeltildi",
-        cls: "",
-      };
+      return { value: "CO₂ İzi Arındırıldı", sub: "~2350 cm⁻¹ atmosferik bant düzeltildi", cls: "" };
     }
-    return {
-      value: "Temiz Spektrum",
-      sub: "Belirgin O–H veya CO₂ girişimi yok",
-      cls: "kpi-badge-ok",
-    };
+    return { value: "Temiz Spektrum", sub: "Belirgin O–H veya CO₂ girişimi yok", cls: "kpi-badge-ok" };
   }
   const hasOh = Array.isArray(data.broad_bands) && data.broad_bands.length > 0;
   return hasOh
@@ -861,7 +1033,7 @@ function computeMoistureAndCo2Summary(data) {
 function renderKpiBar(data) {
   const sup = data.predictions.superclass;
   const supTr = translateChemClass(sup.predicted);
-  const topProb = Math.round(((sup.probabilities[sup.predicted] || 0) * 1000)) / 10;
+  const topProb = Math.round((sup.probabilities[sup.predicted] || 0) * 1000) / 10;
 
   document.getElementById("kpi-family-value").textContent = supTr;
   document.getElementById("kpi-family-sub").textContent = `%${topProb.toFixed(1)} model olasılığı`;
@@ -879,14 +1051,11 @@ function renderKpiBar(data) {
   }
 
   const peaks = data.peaks || [];
-  const mainPeak =
-    peaks.length > 0
-      ? peaks.reduce((best, p) => (p.relative_strength_pct > best.relative_strength_pct ? p : best), peaks[0])
-      : null;
+  const mainPeak = peaks.length
+    ? peaks.reduce((best, p) => (p.relative_strength_pct > best.relative_strength_pct ? p : best), peaks[0])
+    : null;
   document.getElementById("kpi-peaks-value").textContent = `${peaks.length} Pik`;
-  document.getElementById("kpi-peaks-sub").textContent = mainPeak
-    ? `Ana Pik: ${mainPeak.wavenumber_cm1} cm⁻¹`
-    : "Belirgin pik yok";
+  document.getElementById("kpi-peaks-sub").textContent = mainPeak ? `Ana Pik: ${mainPeak.wavenumber_cm1} cm⁻¹` : "Belirgin pik yok";
 
   const diag = computeMoistureAndCo2Summary(data);
   const diagValEl = document.getElementById("kpi-diagnostics-value");
@@ -939,35 +1108,30 @@ function highlightActivePeakRow() {
   });
 }
 
-if (peaksFilterInput) {
-  peaksFilterInput.addEventListener("input", () => {
-    if (lastResult) renderPeaksTable(lastResult.peaks);
-  });
-}
+peaksFilterInput?.addEventListener("input", () => {
+  if (lastResult) renderPeaksTable(lastResult.peaks);
+});
 
-const peaksTableEl = document.getElementById("peaks-table");
-if (peaksTableEl) {
-  peaksTableEl.addEventListener("click", (e) => {
-    const tr = e.target.closest("tr[data-wn]");
-    if (!tr || !lastResult) return;
-    const wnVal = Number(tr.dataset.wn);
-    if (!Number.isFinite(wnVal)) return;
+document.getElementById("peaks-table")?.addEventListener("click", (e) => {
+  const tr = e.target.closest("tr[data-wn]");
+  if (!tr || !lastResult) return;
+  const wnVal = Number(tr.dataset.wn);
+  if (!Number.isFinite(wnVal)) return;
 
-    selectedPeakWn = wnVal;
-    if (currentView === "snv") {
-      currentView = "als";
-      document.querySelectorAll(".toggle-btn").forEach((b) => {
-        b.classList.toggle("active", b.dataset.view === "als");
-      });
-    }
-    updateZoomButtonStates(".zoom-group [data-zoom]", "zoom", "");
-    highlightActivePeakRow();
-    renderSpectrumPlot(lastResult);
-    document.getElementById("spectrum-plot")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  });
-}
+  selectedPeakWn = wnVal;
+  if (currentView === "snv" || currentView === "second_derivative") {
+    currentView = "als";
+    document.querySelectorAll(".toggle-btn[data-view]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.view === "als");
+    });
+  }
+  updateZoomButtonStates(".zoom-group [data-zoom]", "zoom", "");
+  highlightActivePeakRow();
+  renderSpectrumPlot(lastResult);
+  document.getElementById("spectrum-plot")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+});
 
-/* ------------------ Structured AI Report Rendering & Copy ------------------ */
+/* ------------------ Structured AI Report ------------------ */
 function parseAiSections(mdText) {
   const lines = String(mdText || "").split(/\r?\n/);
   const sections = [];
@@ -979,10 +1143,7 @@ function parseAiSections(mdText) {
     const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
     if (headingMatch) {
       if (currentTitle !== null || currentLines.join("").trim()) {
-        sections.push({
-          title: currentTitle || "Özet Değerlendirme",
-          body: currentLines.join("\n").trim(),
-        });
+        sections.push({ title: currentTitle || "Özet Değerlendirme", body: currentLines.join("\n").trim() });
       }
       currentTitle = headingMatch[1].trim();
       currentLines = [];
@@ -991,10 +1152,7 @@ function parseAiSections(mdText) {
     }
   }
   if (currentTitle !== null || currentLines.join("").trim()) {
-    sections.push({
-      title: currentTitle || "Değerlendirme",
-      body: currentLines.join("\n").trim(),
-    });
+    sections.push({ title: currentTitle || "Değerlendirme", body: currentLines.join("\n").trim() });
   }
   return sections;
 }
@@ -1008,9 +1166,7 @@ function extractThesisSummaryText(aiText) {
       s.title.toLowerCase().includes("tez") ||
       s.title.toLowerCase().includes("hazır özet")
   );
-  if (sec4 && sec4.body) {
-    return sec4.body.replace(/\*\*/g, "").trim();
-  }
+  if (sec4 && sec4.body) return sec4.body.replace(/\*\*/g, "").trim();
   return secs.length > 0 ? secs[secs.length - 1].body.replace(/\*\*/g, "").trim() : "";
 }
 
@@ -1058,44 +1214,36 @@ function renderAiSection(ai, aiDiv, aiBadge, defaultMsg, copyBtn, copyThesisBtnE
   const status = ai?.status || "missing_api_key";
   if (status === "timeout") {
     aiBadge.textContent = "Zaman Aşımı";
-    aiDiv.innerHTML =
-      `<div class="alert alert-warning">Yapay zeka yorumu zaman aşımına uğradı; sayısal analiz, pik listesi ve referans eşleşmeleri eksiksiz sunuldu.</div>`;
+    aiDiv.innerHTML = `<div class="alert alert-warning">Yapay zeka yorumu zaman aşımına uğradı; sayısal sonuçlar eksiksiz sunuldu.</div>`;
   } else if (status === "api_error" || status === "error") {
     aiBadge.textContent = "Geçici Hata";
-    aiDiv.innerHTML =
-      `<div class="alert alert-error">Yapay zeka raporu şu anda üretilemedi; sayısal sonuçlar korundu.</div>`;
+    aiDiv.innerHTML = `<div class="alert alert-error">Yapay zeka raporu şu anda üretilemedi; sayısal sonuçlar korundu.</div>`;
   } else if (status === "disabled_by_user") {
     aiBadge.textContent = "Kapalı";
     aiDiv.innerHTML = `<div class="alert alert-info">${escapeHtml(ai?.note || defaultMsg)}</div>`;
   } else {
     aiBadge.textContent = "Hazır Değil";
-    aiDiv.innerHTML =
-      `<div class="alert alert-info">Yapay zeka yorum servisi şu anda devre dışı; sayısal kemometri sonuçları ve pik listesi eksiksiz hesaplandı.</div>`;
+    aiDiv.innerHTML = `<div class="alert alert-info">Yapay zeka yorum servisi şu anda devre dışı; sayısal analiz bulguları eksiksiz hesaplandı.</div>`;
   }
 }
 
 function renderResults(data) {
   resultsSection.classList.remove("hidden");
-
   renderKpiBar(data);
 
   const info = data.file_info;
   const maxWn = Math.round(info.native_range_cm1[1]);
   const minWn = Math.round(info.native_range_cm1[0]);
   const sheetPart = info.sheet_name ? ` • Sekme: ${info.sheet_name}` : "";
-  document.getElementById("spectrum-card-title").textContent =
-    `2. İnteraktif FTIR Spektrumu (${maxWn} → ${minWn} cm⁻¹)`;
+  document.getElementById("spectrum-card-title").textContent = `2. İnteraktif FTIR Spektrumu (${maxWn} → ${minWn} cm⁻¹)`;
   document.getElementById("file-meta-summary").textContent =
-    `${info.filename} • ${info.n_native_points} nokta ` +
-    `(${info.native_range_cm1[0]}–${info.native_range_cm1[1]} cm⁻¹)${sheetPart} • ` +
+    `${info.filename} • ${info.n_native_points} nokta (${info.native_range_cm1[0]}–${info.native_range_cm1[1]} cm⁻¹)${sheetPart} • ` +
     `Algılanan Y: ${info.y_unit_detected}${info.converted_to_absorbance ? " → Absorbansa çevrildi" : ""}`;
 
   const repairBanner = document.getElementById("repair-note-banner");
   if (repairBanner) {
     if (info.repair_note) {
-      repairBanner.innerHTML =
-        `<strong>Otomatik Veri Onarımı:</strong> ${escapeHtml(info.repair_note)}` +
-        (info.sheet_name ? ` (Okunan sekme: <code>${escapeHtml(info.sheet_name)}</code>)` : "");
+      repairBanner.innerHTML = `<strong>Otomatik Veri Onarımı:</strong> ${escapeHtml(info.repair_note)}` + (info.sheet_name ? ` (Sekme: <code>${escapeHtml(info.sheet_name)}</code>)` : "");
       repairBanner.classList.remove("hidden");
     } else {
       repairBanner.classList.add("hidden");
@@ -1112,12 +1260,9 @@ function renderResults(data) {
 
   renderSpectrumPlot(data);
 
-  // Class conflict alert + ML Predictions
   const conflictBanner = document.getElementById("class-conflict-banner");
   if (data.class_conflict && data.class_conflict.has_conflict) {
-    conflictBanner.innerHTML =
-      `<strong>Bant Çakışması / Sınıf Uyarısı:</strong> ` +
-      escapeHtml(localizeClassMentions(data.class_conflict.warning));
+    conflictBanner.innerHTML = `<strong>Bant Çakışması / Sınıf Uyarısı:</strong> ${escapeHtml(localizeClassMentions(data.class_conflict.warning))}`;
     conflictBanner.classList.remove("hidden");
   } else {
     conflictBanner.classList.add("hidden");
@@ -1135,27 +1280,17 @@ function renderResults(data) {
     </div>
   `;
 
-  const mlDiv = document.getElementById("ml-prediction-content");
-  mlDiv.innerHTML = `
+  document.getElementById("ml-prediction-content").innerHTML = `
     <div class="pred-block">
       <div class="pred-title">Ana Malzeme Alanı (4 Üst Kategori)</div>
       <div class="pred-main">${escapeHtml(translateChemClass(sup.predicted))}</div>
       ${renderProbBars(sup.probabilities)}
     </div>
-    ${
-      isInorgPrimary
-        ? inorgHtml
-        : `<details class="secondary-details">
-             <summary>İnorganik Alt Sınıf Detayı (İkincil Bilgi)</summary>
-             ${inorgHtml}
-           </details>`
-    }
+    ${isInorgPrimary ? inorgHtml : `<details class="secondary-details"><summary>İnorganik Alt Sınıf Detayı (İkincil Bilgi)</summary>${inorgHtml}</details>`}
   `;
 
-  // Confidence Gauge Card
   document.getElementById("ood-content").innerHTML = renderConfidenceGauge(data.ood);
 
-  // Top 3 Matches Table with Similarity Progress Bars & Turkish Labels
   const matchBody = document.querySelector("#matches-table tbody");
   matchBody.innerHTML = data.top_matches
     .map((m) => {
@@ -1174,6 +1309,11 @@ function renderResults(data) {
           <td><span class="source-pill">${escapeHtml(m.source)}</span></td>
           <td>${escapeHtml(m.technique)}</td>
           <td>${formatFormulaHtml(m.chemical_info || "-")}</td>
+          <td class="no-print">
+            <button type="button" class="chip-btn mirror-trigger-btn" data-ref-index="${m.ref_index}">
+              Grafikte Kıyasla
+            </button>
+          </td>
         </tr>
       `;
     })
@@ -1187,7 +1327,7 @@ function renderResults(data) {
     data.ai_interpretation,
     document.getElementById("ai-content"),
     document.getElementById("ai-model-badge"),
-    "Yapay zeka yorumu kapatıldı; yalnızca sayısal kemometri analizi gösteriliyor.",
+    "Yapay zeka yorumu kapatıldı; yalnızca sayısal analiz gösteriliyor.",
     copyAiBtn,
     copyThesisBtn
   );
@@ -1195,7 +1335,46 @@ function renderResults(data) {
   resultsSection.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-/* ------------------ Multi-Spectrum Comparison Mode ------------------ */
+document.querySelector("#matches-table tbody")?.addEventListener("click", (e) => {
+  const btn = e.target.closest(".mirror-trigger-btn[data-ref-index]");
+  if (!btn) return;
+  openMirrorForMatch(Number(btn.dataset.refIndex));
+});
+
+/* ------------------ Multi-Spectrum FTIR Compare ------------------ */
+async function populateCompareSheets(files) {
+  if (!compareSheetsWrap) return;
+  compareSheetSelections = {};
+  compareSheetsWrap.innerHTML = "";
+  compareSheetsWrap.classList.add("hidden");
+
+  const results = await Promise.all(
+    files.map(async (f, idx) => ({ idx, name: f.name, sheets: await inspectExcelSheets(f) }))
+  );
+  const multi = results.filter((r) => r.sheets.length >= 2);
+  if (multi.length === 0) return;
+
+  compareSheetsWrap.innerHTML = multi
+    .map((r) => {
+      compareSheetSelections[r.idx] = r.sheets[0];
+      const opts = r.sheets.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
+      return `
+        <div class="compare-sheet-row">
+          <span><strong>#${r.idx + 1} ${escapeHtml(r.name)}</strong> Excel Sayfası:</span>
+          <select class="compare-sheet-sel" data-file-idx="${r.idx}">${opts}</select>
+        </div>
+      `;
+    })
+    .join("");
+  compareSheetsWrap.classList.remove("hidden");
+}
+
+compareSheetsWrap?.addEventListener("change", (e) => {
+  const sel = e.target.closest(".compare-sheet-sel");
+  if (!sel) return;
+  compareSheetSelections[Number(sel.dataset.fileIdx)] = sel.value;
+});
+
 function setCompareFiles(fileList) {
   compareFiles = Array.from(fileList || []).slice(0, 3);
   compareErrorBanner.classList.add("hidden");
@@ -1203,25 +1382,23 @@ function setCompareFiles(fileList) {
   if (compareFiles.length === 0) {
     compareFileChips.classList.add("hidden");
     compareFileChips.innerHTML = "";
+    compareSheetsWrap?.classList.add("hidden");
     compareSelectedLabel.textContent = "Henüz dosya seçilmedi (2 veya 3 dosya seçin).";
     compareBtn.disabled = true;
     return;
   }
 
   compareFileChips.innerHTML = compareFiles
-    .map(
-      (f, idx) =>
-        `<span class="file-chip">${idx + 1}. ${escapeHtml(f.name)} (${(f.size / 1024).toFixed(1)} KB)</span>`
-    )
+    .map((f, idx) => `<span class="file-chip">${idx + 1}. ${escapeHtml(f.name)} (${(f.size / 1024).toFixed(1)} KB)</span>`)
     .join("");
   compareFileChips.classList.remove("hidden");
+  populateCompareSheets(compareFiles);
 
   if (compareFiles.length < 2) {
     compareSelectedLabel.textContent = "Karşılaştırma için en az 2 dosya seçilmelidir (şu an 1 seçili).";
     compareBtn.disabled = true;
   } else {
-    compareSelectedLabel.textContent =
-      `${compareFiles.length} dosya seçildi (hedef/karışım: ${compareFiles[compareFiles.length - 1].name}).`;
+    compareSelectedLabel.textContent = `${compareFiles.length} dosya seçildi (hedef/karışım: ${compareFiles[compareFiles.length - 1].name}).`;
     compareBtn.disabled = false;
   }
 }
@@ -1234,9 +1411,7 @@ compareDropZone.addEventListener("keydown", (e) => {
   }
 });
 compareFileInput.addEventListener("change", () => {
-  if (compareFileInput.files && compareFileInput.files.length > 0) {
-    setCompareFiles(compareFileInput.files);
-  }
+  if (compareFileInput.files && compareFileInput.files.length > 0) setCompareFiles(compareFileInput.files);
 });
 compareDropZone.addEventListener("dragover", (e) => {
   e.preventDefault();
@@ -1246,9 +1421,7 @@ compareDropZone.addEventListener("dragleave", () => compareDropZone.classList.re
 compareDropZone.addEventListener("drop", (e) => {
   e.preventDefault();
   compareDropZone.classList.remove("drag-over");
-  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-    setCompareFiles(e.dataTransfer.files);
-  }
+  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) setCompareFiles(e.dataTransfer.files);
 });
 
 compareClearBtn.addEventListener("click", () => {
@@ -1265,6 +1438,15 @@ document.querySelectorAll(".compare-toggle-btn").forEach((btn) => {
   });
 });
 
+document.querySelectorAll(".compare-layout-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".compare-layout-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    currentCompareLayout = btn.dataset.clayout;
+    if (lastCompareResult) renderComparePlot(lastCompareResult);
+  });
+});
+
 document.querySelectorAll(".compare-zoom-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     currentCompareZoom = btn.dataset.czoom;
@@ -1273,27 +1455,32 @@ document.querySelectorAll(".compare-zoom-btn").forEach((btn) => {
   });
 });
 
-if (compareIrRegionsBtn) {
-  compareIrRegionsBtn.addEventListener("click", () => {
-    showIrRegionsCompare = !showIrRegionsCompare;
-    compareIrRegionsBtn.setAttribute("aria-pressed", showIrRegionsCompare ? "true" : "false");
-    compareIrRegionsBtn.classList.toggle("active", showIrRegionsCompare);
-    if (lastCompareResult) renderComparePlot(lastCompareResult);
-  });
-}
-
-if (comparePlotPngBtn) {
-  comparePlotPngBtn.addEventListener("click", () => {
-    if (!lastCompareResult || typeof Plotly === "undefined") return;
-    Plotly.downloadImage("compare-plot", {
-      format: "png",
-      width: 1400,
-      height: 680,
-      scale: 2,
-      filename: "ftir_coklu_karsilastirma",
-    });
-  });
-}
+compareIrRegionsBtn?.addEventListener("click", () => {
+  showIrRegionsCompare = !showIrRegionsCompare;
+  compareIrRegionsBtn.setAttribute("aria-pressed", showIrRegionsCompare ? "true" : "false");
+  compareIrRegionsBtn.classList.toggle("active", showIrRegionsCompare);
+  if (lastCompareResult) renderComparePlot(lastCompareResult);
+});
+compareInvertYBtn?.addEventListener("click", () => {
+  compareInvertY = !compareInvertY;
+  compareInvertYBtn.setAttribute("aria-pressed", compareInvertY ? "true" : "false");
+  compareInvertYBtn.classList.toggle("active", compareInvertY);
+  if (lastCompareResult) renderComparePlot(lastCompareResult);
+});
+compareGridBtn?.addEventListener("click", () => {
+  compareShowGrid = !compareShowGrid;
+  compareGridBtn.setAttribute("aria-pressed", compareShowGrid ? "true" : "false");
+  compareGridBtn.classList.toggle("active", compareShowGrid);
+  if (lastCompareResult) renderComparePlot(lastCompareResult);
+});
+comparePubBtn?.addEventListener("click", () => {
+  comparePubMode = !comparePubMode;
+  comparePubBtn.setAttribute("aria-pressed", comparePubMode ? "true" : "false");
+  comparePubBtn.classList.toggle("active", comparePubMode);
+  if (lastCompareResult) renderComparePlot(lastCompareResult);
+});
+comparePlotPngBtn?.addEventListener("click", () => window.LabPlot?.downloadImage("compare-plot", "png", "ftir_coklu_karsilastirma"));
+comparePlotSvgBtn?.addEventListener("click", () => window.LabPlot?.downloadImage("compare-plot", "svg", "ftir_coklu_vektorel"));
 
 async function runComparison() {
   if (compareFiles.length < 2 || compareFiles.length > 3) return;
@@ -1303,28 +1490,22 @@ async function runComparison() {
   compareBtn.disabled = true;
 
   const formData = new FormData();
+  const sheetArr = compareFiles.map((_, idx) => compareSheetSelections[idx] || null);
   compareFiles.forEach((file) => formData.append("files", file));
+  if (sheetArr.some(Boolean)) formData.append("sheet_names", JSON.stringify(sheetArr));
   formData.append("sample_note", compareSampleNoteInput.value || "");
   formData.append("audience_mode", compareAudienceSelect.value || "student");
   formData.append("use_ai", compareUseAiCheckbox.checked ? "true" : "false");
 
   try {
-    const resp = await fetchWithTimeout(`${API_BASE_URL}/compare`, {
-      method: "POST",
-      body: formData,
-    });
+    const resp = await fetchWithTimeout(`${API_BASE_URL}/compare`, { method: "POST", body: formData });
     const payload = await resp.json();
-    if (!resp.ok) {
-      throw new Error(payload.detail || `Karşılaştırma tamamlanamadı (Kod: ${resp.status})`);
-    }
-    if (!systemIsReady) {
-      setStatusReady(cachedRefCount);
-      if (!cachedRefCount) checkApiHealth(true);
-    }
+    if (!resp.ok) throw new Error(payload.detail || `Karşılaştırma tamamlanamadı (Kod: ${resp.status})`);
+    markSystemReady();
     lastCompareResult = payload;
     currentCompareZoom = "full";
     updateZoomButtonStates(".compare-zoom-btn", "czoom", "full");
-    chatHistoryByTab.compare = [];
+    chatHistoryByKey.ftir_compare = [];
     renderCompareResults(payload);
     refreshChatVisibility();
   } catch (err) {
@@ -1339,75 +1520,107 @@ async function runComparison() {
 compareBtn.addEventListener("click", runComparison);
 
 function renderComparePlot(data) {
-  if (typeof Plotly === "undefined") return;
-  const theme = getPlotlyTheme();
+  if (!window.LabPlot) return;
+  const pal = window.LabPlot.getPalette(comparePubMode);
   const wn = data.wavenumbers_cm1;
   let yTitle = "ALS Düzeltilmiş Absorbans";
   if (currentCompareView === "raw_absorbance") yTitle = "Ham Absorbans";
+  if (currentCompareView === "raw_transmittance_pct") yTitle = "Ham Geçirgenlik (%T)";
   if (currentCompareView === "als_l2") yTitle = "ALS + L2 Normalize Şiddet";
 
-  const traces = data.spectra.map((spec, idx) => ({
-    x: wn,
-    y: spec[currentCompareView],
-    type: "scatter",
-    mode: "lines",
-    name: `${idx + 1}. ${spec.filename}`,
-    line: { color: COMPARE_COLORS[idx % COMPARE_COLORS.length], width: 2.2 },
-  }));
-
-  const { shapes, annotations } = buildIrRegionDecorations(wn, showIrRegionsCompare, theme);
-  const minWn = Math.min(...wn);
-  const maxWn = Math.max(...wn);
-  let xaxisCfg = {
-    title: "Dalga Sayısı (cm⁻¹)",
-    autorange: "reversed",
-    gridcolor: theme.gridColor,
-    zerolinecolor: theme.gridColor,
-  };
-  if (currentCompareZoom === "functional") {
-    xaxisCfg = {
-      title: "Dalga Sayısı (cm⁻¹)",
-      autorange: false,
-      range: [Math.min(4000, maxWn), 1500],
-      gridcolor: theme.gridColor,
-      zerolinecolor: theme.gridColor,
-    };
-  } else if (currentCompareZoom === "fingerprint") {
-    xaxisCfg = {
-      title: "Dalga Sayısı (cm⁻¹)",
-      autorange: false,
-      range: [1500, minWn],
-      gridcolor: theme.gridColor,
-      zerolinecolor: theme.gridColor,
-    };
+  let traces = [];
+  if (currentCompareLayout === "difference") {
+    const s1 = data.spectra[0];
+    const s2 = data.spectra[1];
+    const arr1 = s1[currentCompareView] || s1.als_corrected;
+    const arr2 = s2[currentCompareView] || s2.als_corrected;
+    const diff = arr2.map((v, i) => Number(v) - Number(arr1[i] || 0));
+    const diffPos = diff.map((v) => (v > 0 ? v : 0));
+    const diffNeg = diff.map((v) => (v < 0 ? v : 0));
+    yTitle = `Fark (${s2.filename} − ${s1.filename})`;
+    traces = [
+      {
+        x: wn,
+        y: diffPos,
+        type: "scatter",
+        mode: "lines",
+        name: "Artan / Yeni Bantlar (+)",
+        fill: "tozeroy",
+        fillcolor: "rgba(16, 185, 129, 0.22)",
+        line: { color: "#0d9488", width: 1.9 },
+      },
+      {
+        x: wn,
+        y: diffNeg,
+        type: "scatter",
+        mode: "lines",
+        name: "Azalan / Kaybolan Bantlar (−)",
+        fill: "tozeroy",
+        fillcolor: "rgba(239, 68, 68, 0.20)",
+        line: { color: "#dc2626", width: 1.9 },
+      },
+    ];
+  } else if (currentCompareLayout === "stacked") {
+    const globalSpan = Math.max(
+      ...data.spectra.map((spec) => {
+        const vals = spec[currentCompareView] || spec.als_corrected;
+        return Math.max(...vals) - Math.min(...vals);
+      }),
+      1e-3
+    );
+    const stepOffset = globalSpan * 1.12;
+    yTitle = `${yTitle} (Yığılmış Ofset)`;
+    traces = data.spectra.map((spec, idx) => {
+      const vals = spec[currentCompareView] || spec.als_corrected;
+      const offset = idx * stepOffset;
+      return {
+        x: wn,
+        y: vals.map((v) => Number(v) + offset),
+        type: "scatter",
+        mode: "lines",
+        name: `${idx + 1}. ${spec.filename}`,
+        line: { color: pal.seriesColors[idx % pal.seriesColors.length], width: comparePubMode ? 2.3 : 2.1 },
+      };
+    });
+  } else {
+    traces = data.spectra.map((spec, idx) => ({
+      x: wn,
+      y: spec[currentCompareView] || spec.als_corrected,
+      type: "scatter",
+      mode: "lines",
+      name: `${idx + 1}. ${spec.filename}`,
+      line: { color: pal.seriesColors[idx % pal.seriesColors.length], width: comparePubMode ? 2.3 : 2.1 },
+    }));
   }
 
-  const layout = {
-    margin: { t: showIrRegionsCompare ? 38 : 24, r: 20, b: 54, l: 64 },
-    font: { color: theme.fontColor, family: "Inter, sans-serif" },
-    xaxis: xaxisCfg,
-    yaxis: {
-      title: yTitle,
-      gridcolor: theme.gridColor,
-      zerolinecolor: theme.gridColor,
-    },
+  const { shapes, annotations } = buildIrRegionDecorations(wn, showIrRegionsCompare, pal);
+  const minWn = Math.min(...wn);
+  const maxWn = Math.max(...wn);
+  let xRange = null;
+  if (currentCompareZoom === "functional") xRange = [Math.min(4000, maxWn), 1500];
+  if (currentCompareZoom === "fingerprint") xRange = [1500, minWn];
+
+  window.LabPlot.render("compare-plot", traces, {
+    xTitle: "Dalga Sayısı (cm⁻¹)",
+    yTitle,
+    reverseX: true,
+    xRange,
+    invertY: compareInvertY,
+    showGrid: compareShowGrid,
+    pubMode: comparePubMode,
+    topMargin: showIrRegionsCompare ? 40 : 28,
     shapes,
     annotations,
-    legend: { orientation: "h", y: 1.1 },
-    hovermode: "x unified",
-    paper_bgcolor: theme.paperBg,
-    plot_bgcolor: theme.plotBg,
-  };
+  });
 
-  Plotly.newPlot("compare-plot", traces, layout, { responsive: true, displaylogo: false });
+  if (compareCoordBadge) compareCoordBadge.textContent = "X: — cm⁻¹  |  Y: —";
+  window.LabPlot.attachCoordReadout("compare-plot", compareCoordBadge, "cm⁻¹");
 }
 
 function renderCompareResults(data) {
   compareResultsSection.classList.remove("hidden");
-
   document.getElementById("compare-meta-summary").textContent =
-    `${data.spectra.length} spektrum • Ortak dalga sayısı aralığı: ` +
-    `${data.shared_range_cm1[0]}–${data.shared_range_cm1[1]} cm⁻¹ • Hedef numune: ${data.target_sample}`;
+    `${data.spectra.length} spektrum • Ortak dalga sayısı aralığı: ${data.shared_range_cm1[0]}–${data.shared_range_cm1[1]} cm⁻¹ • Hedef numune: ${data.target_sample}`;
 
   const compRepairBanner = document.getElementById("compare-repair-banner");
   if (compRepairBanner) {
@@ -1415,8 +1628,7 @@ function renderCompareResults(data) {
       .filter((s) => s.repair_note)
       .map((s) => `${s.filename}${s.sheet_name ? ` (${s.sheet_name})` : ""}: ${s.repair_note}`);
     if (repairNotes.length > 0) {
-      compRepairBanner.innerHTML =
-        `<strong>Otomatik Veri Onarımı:</strong> ${escapeHtml(repairNotes.join(" | "))}`;
+      compRepairBanner.innerHTML = `<strong>Otomatik Veri Onarımı:</strong> ${escapeHtml(repairNotes.join(" | "))}`;
       compRepairBanner.classList.remove("hidden");
     } else {
       compRepairBanner.classList.add("hidden");
@@ -1425,7 +1637,6 @@ function renderCompareResults(data) {
 
   renderComparePlot(data);
 
-  // Similarity matrix
   const matrixWrap = document.getElementById("compare-matrix-wrap");
   const headerCols = data.spectra.map((s, i) => `<th>#${i + 1} ${escapeHtml(s.filename)}</th>`).join("");
   const rowsHtml = data.cosine_similarity_matrix
@@ -1436,14 +1647,8 @@ function renderCompareResults(data) {
       return `<tr><th>#${i + 1} ${escapeHtml(data.spectra[i].filename)}</th>${cells}</tr>`;
     })
     .join("");
-  matrixWrap.innerHTML = `
-    <table>
-      <thead><tr><th>Numune</th>${headerCols}</tr></thead>
-      <tbody>${rowsHtml}</tbody>
-    </table>
-  `;
+  matrixWrap.innerHTML = `<table><thead><tr><th>Numune</th>${headerCols}</tr></thead><tbody>${rowsHtml}</tbody></table>`;
 
-  // Individual summaries (clean Turkish labels, zero jargon)
   const summaryDiv = document.getElementById("compare-samples-summary");
   summaryDiv.innerHTML = data.spectra
     .map((s, idx) => {
@@ -1452,20 +1657,11 @@ function renderCompareResults(data) {
       const topSimPct = (topSim * 100).toFixed(1);
       const isLow = ml.top_match ? topSim < 0.7 : true;
       const supTr = translateChemClass(ml.superclass);
-      const classSummary =
-        ml.superclass === "Inorganic"
-          ? `${supTr} / ${translateChemClass(ml.inorganic_5class)}`
-          : supTr;
+      const classSummary = ml.superclass === "Inorganic" ? `${supTr} / ${translateChemClass(ml.inorganic_5class)}` : supTr;
       const topMatch = ml.top_match ? `${ml.top_match.label} (%${topSimPct})` : "-";
       const topClass = ml.top_match?.chem_class || "";
-      const hasConflict =
-        ml.superclass === "Inorganic" &&
-        topClass &&
-        topClass !== "Organic_or_Paint" &&
-        ml.inorganic_5class !== topClass;
-      const conflictTxt = hasConflict
-        ? ` • <em>Sınıf Farkı: ${escapeHtml(translateChemClass(ml.inorganic_5class))} / ${escapeHtml(translateChemClass(topClass))}</em>`
-        : "";
+      const hasConflict = ml.superclass === "Inorganic" && topClass && topClass !== "Organic_or_Paint" && ml.inorganic_5class !== topClass;
+      const conflictTxt = hasConflict ? ` • <em>Sınıf Farkı: ${escapeHtml(translateChemClass(ml.inorganic_5class))} / ${escapeHtml(translateChemClass(topClass))}</em>` : "";
       return `
         <div class="compare-sample-pill">
           <strong>#${idx + 1} ${escapeHtml(s.filename)}</strong> &bull;
@@ -1477,7 +1673,6 @@ function renderCompareResults(data) {
     })
     .join("");
 
-  // Peak shifts & disappeared/new peaks
   const shiftsDiv = document.getElementById("compare-shifts-content");
   const summary = data.peak_comparison_summary;
   const shiftsRows = summary.matched_shifts.length
@@ -1485,60 +1680,27 @@ function renderCompareResults(data) {
         .map((m) => {
           const sign = m.delta_cm1 > 0 ? "+" : "";
           const cls = m.delta_cm1 > 0 ? "delta-pos" : m.delta_cm1 < 0 ? "delta-neg" : "";
-          return `
-            <tr>
-              <td class="mono"><strong>${m.peak_target_cm1}</strong></td>
-              <td>${escapeHtml(m.ref_sample)}</td>
-              <td class="mono">${m.peak_ref_cm1}</td>
-              <td class="mono ${cls}">${sign}${m.delta_cm1.toFixed(1)}</td>
-            </tr>
-          `;
+          return `<tr><td class="mono"><strong>${m.peak_target_cm1}</strong></td><td>${escapeHtml(m.ref_sample)}</td><td class="mono">${m.peak_ref_cm1}</td><td class="mono ${cls}">${sign}${m.delta_cm1.toFixed(1)}</td></tr>`;
         })
         .join("")
     : `<tr><td colspan="4">Belirgin eşleşen pik kayması bulunamadı.</td></tr>`;
 
   const disappearedItems = summary.disappeared_peaks.length
-    ? summary.disappeared_peaks
-        .map(
-          (d) =>
-            `<li><strong class="mono">${d.wavenumber_cm1} cm⁻¹</strong> (${escapeHtml(d.source_sample)}, ${escapeHtml(d.strength || "-")})</li>`
-        )
-        .join("")
+    ? summary.disappeared_peaks.map((d) => `<li><strong class="mono">${d.wavenumber_cm1} cm⁻¹</strong> (${escapeHtml(d.source_sample)}, ${escapeHtml(d.strength || "-")})</li>`).join("")
     : "<li>Yok</li>";
 
   const newItems = summary.new_peaks.length
-    ? summary.new_peaks
-        .map(
-          (n) =>
-            `<li><strong class="mono">${n.wavenumber_cm1} cm⁻¹</strong> (ALS: ${Number(n.intensity_als).toFixed(3)}, ${escapeHtml(n.strength || "-")})</li>`
-        )
-        .join("")
+    ? summary.new_peaks.map((n) => `<li><strong class="mono">${n.wavenumber_cm1} cm⁻¹</strong> (ALS: ${Number(n.intensity_als).toFixed(3)}, ${escapeHtml(n.strength || "-")})</li>`).join("")
     : "<li>Yok</li>";
 
   shiftsDiv.innerHTML = `
     <p class="meta-line">Referans numuneler ile hedef numune (<strong>${escapeHtml(data.target_sample)}</strong>) arasındaki Δν̃ farkları (±25 cm⁻¹ penceresi):</p>
     <div class="table-wrap peaks-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>Hedef Pik (cm⁻¹)</th>
-            <th>Referans</th>
-            <th>Ref. Pik (cm⁻¹)</th>
-            <th>Δν̃ (cm⁻¹)</th>
-          </tr>
-        </thead>
-        <tbody>${shiftsRows}</tbody>
-      </table>
+      <table><thead><tr><th>Hedef Pik (cm⁻¹)</th><th>Referans</th><th>Ref. Pik (cm⁻¹)</th><th>Δν̃ (cm⁻¹)</th></tr></thead><tbody>${shiftsRows}</tbody></table>
     </div>
     <div class="diff-grid">
-      <div class="diff-box">
-        <h4>Hedefte Kaybolan Referans Pikleri</h4>
-        <ul>${disappearedItems}</ul>
-      </div>
-      <div class="diff-box">
-        <h4>Hedefte Yeni Oluşan / Baskın Pikler</h4>
-        <ul>${newItems}</ul>
-      </div>
+      <div class="diff-box"><h4>Hedefte Kaybolan Referans Pikleri</h4><ul>${disappearedItems}</ul></div>
+      <div class="diff-box"><h4>Hedefte Yeni Oluşan / Baskın Pikler</h4><ul>${newItems}</ul></div>
     </div>
   `;
 
@@ -1555,72 +1717,84 @@ function renderCompareResults(data) {
   compareResultsSection.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-/* ------------------ Contextual AI Chat ------------------ */
-function getActiveResult() {
-  return activeTab === "compare" ? lastCompareResult : lastResult;
+/* ------------------ 5-Module Contextual AI Chat ------------------ */
+function getActiveChatKey() {
+  if (activeModule === "ftir") return activeTab === "compare" ? "ftir_compare" : "ftir_single";
+  return activeModule;
+}
+
+function getActiveAnalysisPayload() {
+  if (activeModule === "ftir") return activeTab === "compare" ? lastCompareResult : lastResult;
+  return moduleResults[activeModule];
 }
 
 function buildCompactChatContext() {
-  if (activeTab === "compare" && lastCompareResult) {
-    const c = lastCompareResult;
-    return {
-      mode: "compare",
-      sample_note: c.sample_note || "",
-      shared_range_cm1: c.shared_range_cm1,
-      target_sample: c.target_sample,
-      cosine_similarity_matrix: c.cosine_similarity_matrix,
-      peak_comparison_summary: c.peak_comparison_summary,
-      pairwise_comparisons: c.pairwise_comparisons,
-      samples: c.spectra.map((s) => ({
-        filename: s.filename,
-        y_unit_detected: s.y_unit_detected,
-        native_range_cm1: s.native_range_cm1,
-        peaks: s.peaks,
-        ml_summary: s.ml_summary,
-      })),
-    };
+  if (activeModule === "ftir") {
+    if (activeTab === "compare" && lastCompareResult) {
+      const c = lastCompareResult;
+      return {
+        mode: "compare",
+        sample_note: c.sample_note || "",
+        shared_range_cm1: c.shared_range_cm1,
+        target_sample: c.target_sample,
+        cosine_similarity_matrix: c.cosine_similarity_matrix,
+        peak_comparison_summary: c.peak_comparison_summary,
+        samples: c.spectra.map((s) => ({
+          filename: s.filename,
+          peaks: s.peaks,
+          ml_summary: s.ml_summary,
+        })),
+      };
+    }
+    if (activeTab === "single" && lastResult) {
+      const r = lastResult;
+      return {
+        mode: "single",
+        sample_note: r.sample_note || "",
+        file_info: { filename: r.file_info.filename, native_range_cm1: r.file_info.native_range_cm1 },
+        predictions: r.predictions,
+        class_conflict: r.class_conflict,
+        ood: r.ood,
+        top_matches: r.top_matches,
+        peaks: r.peaks,
+        broad_bands: r.broad_bands || [],
+      };
+    }
+    return null;
   }
-  if (activeTab === "single" && lastResult) {
-    const r = lastResult;
-    return {
-      mode: "single",
-      sample_note: r.sample_note || "",
-      file_info: {
-        filename: r.file_info.filename,
-        format: r.file_info.format,
-        y_unit_detected: r.file_info.y_unit_detected,
-        native_range_cm1: r.file_info.native_range_cm1,
-      },
-      predictions: r.predictions,
-      class_conflict: r.class_conflict,
-      ood: r.ood,
-      top_matches: r.top_matches,
-      peaks: r.peaks,
-      broad_bands: r.broad_bands || [],
-    };
-  }
-  return null;
+
+  const res = moduleResults[activeModule];
+  if (!res) return null;
+  const copy = { ...res };
+  delete copy.spectrum;
+  return copy;
+}
+
+function renderQuickPrompts() {
+  if (!quickPromptsContainer) return;
+  const list = QUICK_PROMPTS_BY_MODULE[activeModule] || QUICK_PROMPTS_BY_MODULE.ftir;
+  quickPromptsContainer.innerHTML = list
+    .map((q) => `<button type="button" class="quick-prompt-btn" data-prompt="${escapeHtml(q)}">${escapeHtml(q)}</button>`)
+    .join("");
 }
 
 function renderChatMessages() {
-  const history = chatHistoryByTab[activeTab] || [];
-  const isTyping = Boolean(chatPendingByTab[activeTab]);
+  const key = getActiveChatKey();
+  const history = chatHistoryByKey[key] || [];
+  const isTyping = Boolean(chatPendingByKey[key]);
 
   if (history.length === 0 && !isTyping) {
-    chatMessagesEl.innerHTML =
-      `<div class="chat-empty">Yukarıdaki hazır sorulardan birini seçin veya spektrum sonucu hakkında kendi sorunuzu yazın.</div>`;
+    chatMessagesEl.innerHTML = `<div class="chat-empty">Yukarıdaki hazır sorulardan birini seçin veya aktif analiz sonucu hakkında sorunuzu yazın.</div>`;
     return;
   }
 
   let html = history
     .map((msg, idx) => {
-      if (msg.role === "user") {
-        return `<div class="chat-bubble chat-bubble-user">${escapeHtml(msg.content)}</div>`;
-      }
+      if (msg.role === "user") return `<div class="chat-bubble chat-bubble-user">${escapeHtml(msg.content)}</div>`;
       return `
         <div class="chat-bubble chat-bubble-assistant">
           <div class="chat-bubble-header">
-            <span>Spektroskopi Asistanı</span>
+            <span>Analitik Asistan</span>
             <button type="button" class="chat-copy-btn no-print" data-msg-idx="${idx}">Kopyala</button>
           </div>
           <div>${renderSafeMarkdown(msg.content)}</div>
@@ -1630,14 +1804,8 @@ function renderChatMessages() {
     .join("");
 
   if (isTyping) {
-    html += `
-      <div class="chat-bubble chat-bubble-assistant" aria-label="Yanıt hazırlanıyor">
-        <div class="chat-bubble-header"><span>Spektroskopi Asistanı</span></div>
-        <div class="typing-dots"><span></span><span></span><span></span></div>
-      </div>
-    `;
+    html += `<div class="chat-bubble chat-bubble-assistant"><div class="chat-bubble-header"><span>Analitik Asistan</span></div><div class="typing-dots"><span></span><span></span><span></span></div></div>`;
   }
-
   chatMessagesEl.innerHTML = html;
   chatMessagesEl.scrollTop = chatMessagesEl.scrollHeight;
 }
@@ -1645,25 +1813,31 @@ function renderChatMessages() {
 chatMessagesEl.addEventListener("click", (e) => {
   const btn = e.target.closest(".chat-copy-btn[data-msg-idx]");
   if (!btn) return;
-  const idx = Number(btn.dataset.msgIdx);
-  const msg = (chatHistoryByTab[activeTab] || [])[idx];
-  if (msg && msg.content) {
-    copyTextWithFeedback(btn, msg.content, "Kopyala");
-  }
+  const msg = (chatHistoryByKey[getActiveChatKey()] || [])[Number(btn.dataset.msgIdx)];
+  if (msg && msg.content) copyTextWithFeedback(btn, msg.content, "Kopyala");
+});
+
+quickPromptsContainer?.addEventListener("click", (e) => {
+  const btn = e.target.closest(".quick-prompt-btn[data-prompt]");
+  if (btn?.dataset.prompt) sendChatMessage(btn.dataset.prompt);
 });
 
 function refreshChatVisibility() {
-  const activeRes = getActiveResult();
+  const activeRes = getActiveAnalysisPayload();
   if (!activeRes) {
     chatCard.classList.add("hidden");
     return;
   }
   chatCard.classList.remove("hidden");
   chatErrorBanner.classList.add("hidden");
-  if (activeTab === "compare") {
-    chatContextBadge.textContent = `Bağlam: Çoklu Karşılaştırma (${activeRes.spectra.map((s) => s.filename).join(" vs ")})`;
+  renderQuickPrompts();
+
+  if (activeModule === "ftir" && activeTab === "compare") {
+    chatContextBadge.textContent = `Bağlam: FTIR Karşılaştırma (${activeRes.spectra.map((s) => s.filename).join(" vs ")})`;
+  } else if (activeModule === "ftir") {
+    chatContextBadge.textContent = `Bağlam: FTIR — ${activeRes.file_info.filename} (${activeRes.peaks.length} pik)`;
   } else {
-    chatContextBadge.textContent = `Bağlam: ${activeRes.file_info.filename} (${activeRes.peaks.length} pik)`;
+    chatContextBadge.textContent = `Bağlam: ${activeModule.toUpperCase()} — ${activeRes.file_info.filename}`;
   }
   renderChatMessages();
 }
@@ -1674,18 +1848,16 @@ async function sendChatMessage(questionText) {
   if (!trimmed || !compactContext) return;
 
   chatErrorBanner.classList.add("hidden");
-  const targetTab = activeTab;
-  const history = chatHistoryByTab[targetTab];
+  const key = getActiveChatKey();
+  const modForChat = activeModule;
+  const history = chatHistoryByKey[key];
   const priorHistory = history.slice();
   history.push({ role: "user", content: trimmed });
-  chatPendingByTab[targetTab] = true;
+  chatPendingByKey[key] = true;
   renderChatMessages();
 
   chatInput.value = "";
   chatSendBtn.disabled = true;
-
-  const activeAudience =
-    targetTab === "compare" ? compareAudienceSelect.value : audienceSelect.value;
 
   try {
     const resp = await fetchWithTimeout(`${API_BASE_URL}/chat`, {
@@ -1693,44 +1865,34 @@ async function sendChatMessage(questionText) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         analysis_context: compactContext,
-        audience_mode: activeAudience || "student",
+        analysis_type: modForChat,
+        audience_mode: audienceSelect.value || "student",
         history: priorHistory,
         message: trimmed,
       }),
     });
     const payload = await resp.json();
-    if (!resp.ok) {
-      throw new Error(payload.detail || `Yanıt alınamadı (Kod: ${resp.status})`);
-    }
-    if (!systemIsReady) setStatusReady(cachedRefCount);
+    if (!resp.ok) throw new Error(payload.detail || `Yanıt alınamadı (Kod: ${resp.status})`);
+    markSystemReady();
 
     if (payload.status === "api_error" || payload.status === "timeout") {
-      chatErrorBanner.textContent =
-        "Yapay zeka yanıtı şu anda tamamlanamadı; lütfen kısa bir süre sonra tekrar deneyin.";
+      chatErrorBanner.textContent = "Yapay zeka yanıtı şu anda tamamlanamadı; lütfen kısa bir süre sonra tekrar deneyin.";
       chatErrorBanner.classList.remove("hidden");
     } else {
-      const assistantText =
-        payload.status === "ok" && payload.reply
-          ? payload.reply
-          : "Yapay zeka sohbet yanıtı şu anda kullanılamıyor.";
-      history.push({ role: "assistant", content: assistantText });
+      history.push({
+        role: "assistant",
+        content: payload.status === "ok" && payload.reply ? payload.reply : "Yapay zeka sohbet yanıtı şu anda kullanılamıyor.",
+      });
     }
   } catch (err) {
     chatErrorBanner.textContent = err.message || "Soru gönderilemedi.";
     chatErrorBanner.classList.remove("hidden");
   } finally {
-    chatPendingByTab[targetTab] = false;
+    chatPendingByKey[key] = false;
     chatSendBtn.disabled = false;
     renderChatMessages();
   }
 }
-
-document.querySelectorAll(".quick-prompt-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const prompt = btn.dataset.prompt;
-    if (prompt) sendChatMessage(prompt);
-  });
-});
 
 chatForm.addEventListener("submit", (e) => {
   e.preventDefault();
@@ -1738,8 +1900,9 @@ chatForm.addEventListener("submit", (e) => {
 });
 
 chatClearBtn.addEventListener("click", () => {
-  chatHistoryByTab[activeTab] = [];
-  chatPendingByTab[activeTab] = false;
+  const key = getActiveChatKey();
+  chatHistoryByKey[key] = [];
+  chatPendingByKey[key] = false;
   chatErrorBanner.classList.add("hidden");
   renderChatMessages();
 });
@@ -1748,28 +1911,8 @@ chatClearBtn.addEventListener("click", () => {
 function exportPeaksCsv() {
   if (!lastResult || !Array.isArray(lastResult.peaks) || lastResult.peaks.length === 0) return;
   const csvCell = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
-  const headers = [
-    "Dalga Sayisi (cm^-1)",
-    "ALS Siddet",
-    "Ham Absorbans",
-    "Ham Gecirgenlik (%T)",
-    "Bagil Guc (%)",
-    "Seviye",
-    "Olasi IR Bolgesi",
-  ];
-  const rows = lastResult.peaks.map((p) =>
-    [
-      p.wavenumber_cm1,
-      p.intensity_als,
-      p.intensity_raw,
-      p.intensity_transmittance_pct ?? "",
-      p.relative_strength_pct,
-      p.strength,
-      p.ir_region || "-",
-    ]
-      .map(csvCell)
-      .join(",")
-  );
+  const headers = ["Dalga Sayisi (cm^-1)", "ALS Siddet", "Ham Absorbans", "Ham Gecirgenlik (%T)", "Bagil Guc (%)", "Seviye", "Olasi IR Bolgesi"];
+  const rows = lastResult.peaks.map((p) => [p.wavenumber_cm1, p.intensity_als, p.intensity_raw, p.intensity_transmittance_pct ?? "", p.relative_strength_pct, p.strength, p.ir_region || "-"].map(csvCell).join(","));
   const csvContent = "\uFEFF" + [headers.map(csvCell).join(","), ...rows].join("\r\n");
   const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
   const baseName = (lastResult.file_info?.filename || "ftir_spektrum").replace(/\.[^/.]+$/, "");
@@ -1782,13 +1925,25 @@ function exportPeaksCsv() {
   URL.revokeObjectURL(link.href);
 }
 
-const exportPeaksCsvBtn = document.getElementById("export-peaks-csv-btn");
-if (exportPeaksCsvBtn) exportPeaksCsvBtn.addEventListener("click", exportPeaksCsv);
+document.getElementById("export-peaks-csv-btn")?.addEventListener("click", exportPeaksCsv);
+document.getElementById("print-report-btn")?.addEventListener("click", () => window.print());
+document.getElementById("compare-print-btn")?.addEventListener("click", () => window.print());
 
-const printReportBtn = document.getElementById("print-report-btn");
-if (printReportBtn) printReportBtn.addEventListener("click", () => window.print());
-
-const comparePrintBtn = document.getElementById("compare-print-btn");
-if (comparePrintBtn) comparePrintBtn.addEventListener("click", () => window.print());
+window.LabApp = {
+  API_BASE_URL,
+  fetchWithTimeout,
+  escapeHtml,
+  renderAiSection,
+  startStepper,
+  stopStepper,
+  inspectExcelSheetsForSelect,
+  getSharedAudienceMode: () => audienceSelect?.value || "student",
+  setModuleResult: (modKey, payload) => {
+    moduleResults[modKey] = payload;
+    chatHistoryByKey[modKey] = [];
+    refreshChatVisibility();
+  },
+  markSystemReady,
+};
 
 checkApiHealth(false);

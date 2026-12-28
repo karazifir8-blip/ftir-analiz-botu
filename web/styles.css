@@ -1255,6 +1255,8 @@ th {
   }
   .controls-grid,
   .v2-controls-grid,
+  .analytical-controls-grid,
+  .xrd-controls-grid,
   .two-col-grid,
   .diff-grid {
     grid-template-columns: 1fr;
@@ -1265,6 +1267,150 @@ th {
   .chat-bubble {
     max-width: 100%;
   }
+}
+
+/* ---------------- 5-MODULE BAR & ANALYTICAL EXTENSIONS ---------------- */
+.module-nav {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 7px;
+  box-shadow: var(--shadow-sm);
+}
+
+.module-pill {
+  flex: 1 1 auto;
+  min-width: 140px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  padding: 10px 15px;
+  border-radius: 10px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: center;
+  transition: background 0.16s, color 0.16s, border-color 0.16s, box-shadow 0.16s;
+}
+
+.module-pill:hover {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+
+.module-pill.active {
+  background: linear-gradient(135deg, var(--primary), var(--accent));
+  color: #ffffff;
+  box-shadow: var(--shadow-sm);
+}
+
+[data-theme="dark"] .module-pill.active {
+  color: #052035;
+}
+
+.module-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.sheet-picker-bar {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--info-bg);
+  border: 1px solid var(--info-border);
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--info-text);
+}
+
+.sheet-picker-bar select,
+.compare-sheets-wrap select {
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.85rem;
+}
+
+.compare-sheets-wrap {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--info-bg);
+  border: 1px solid var(--info-border);
+  font-size: 0.84rem;
+}
+
+.compare-sheet-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.analytical-controls-grid {
+  grid-template-columns: 1.7fr 1fr 1fr 1fr;
+}
+
+.xrd-controls-grid {
+  grid-template-columns: 1.5fr 0.85fr 0.65fr 0.8fr 0.8fr;
+}
+
+.field-group input[type="number"] {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  font-size: 0.92rem;
+  font-family: inherit;
+  background: var(--surface-alt);
+  color: var(--text);
+}
+
+.coord-readout {
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border: 1px solid var(--border);
+  padding: 6px 11px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+
+.toolbar-sep {
+  color: var(--border);
+  font-weight: 700;
+  margin: 0 2px;
+}
+
+.mirror-panel {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.plot-box-sm {
+  min-height: 360px;
+}
+
+.plot-manual-pin {
+  cursor: crosshair !important;
 }
 
 @media (max-width: 560px) {
@@ -1300,6 +1446,7 @@ th {
   .eyebrow { color: #0f5298 !important; }
   .subtitle { color: #334155 !important; }
 
+  .module-nav,
   .mode-tabs,
   .upload-card,
   .view-toggle,

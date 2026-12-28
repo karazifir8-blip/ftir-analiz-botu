@@ -44,6 +44,24 @@
             "value": "no-cache, must-revalidate"
           }
         ]
+      },
+      {
+        "source": "/plot_engine.js",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, must-revalidate"
+          }
+        ]
+      },
+      {
+        "source": "/analytical.js",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, must-revalidate"
+          }
+        ]
       }
     ]
   }

@@ -91,6 +91,19 @@ class ParsedUploadSpectrum:
     repair_note: str | None = None
 
 
+@dataclass
+class ParsedGenericXY:
+    """Generic 2-column numeric XY curve parsed without FTIR axis restrictions."""
+
+    filename: str
+    file_format: str
+    x: np.ndarray
+    y: np.ndarray
+    n_points: int
+    metadata: dict[str, str]
+    sheet_name: str | None = None
+
+
 def format_chemical_formula(text: str) -> str:
     """Convert RRUFF ``_n_`` / ``^q^`` and plain formula digits into Unicode subscripts.
 
@@ -317,6 +330,24 @@ def _repair_turkish_excel_scale(
     return wn_arr, y_arr, repair_note
 
 
+_KELVIN_HDR_RE = re.compile(
+    r"\bKELVIN\b|\b(?:TEMP(?:ERATURE|ERATÜR)?|SICAKLIK)\s*[\(\[/\s]K[\)\]]|\bT\s*[\(\[]K[\)\]]"
+)
+
+
+def _apply_header_unit_hints(header_text: str, metadata: dict[str, str]) -> None:
+    """Populate YUNITS/XUNITS hints from human-readable spreadsheet or CSV header text."""
+    row_up = header_text.upper()
+    if "%T" in row_up or "TRANSMITTANCE" in row_up:
+        metadata.setdefault("YUNITS", "% Transmittance")
+    elif "ABSORBANCE" in row_up or "KUBELKA" in row_up or re.search(r"\bABS\b", row_up):
+        metadata.setdefault("YUNITS", "Absorbance")
+    if "NANOMETER" in row_up or "ULTRAVIOLET" in row_up or "V-770" in row_up:
+        metadata.setdefault("XUNITS", "NANOMETERS")
+    elif _KELVIN_HDR_RE.search(row_up):
+        metadata.setdefault("XUNITS", "KELVIN")
+
+
 def _parse_excel_header_metadata(rows: list[list[Any]]) -> dict[str, str]:
     """Extract YUNITS/XUNITS metadata tags from leading worksheet rows."""
     metadata: dict[str, str] = {}
@@ -329,13 +360,7 @@ def _parse_excel_header_metadata(rows: list[list[Any]]) -> dict[str, str]:
             if cleaned.startswith("##") and "=" in cleaned:
                 k, v = cleaned[2:].split("=", 1)
                 metadata.setdefault(k.strip().upper(), v.strip())
-        row_up = " ".join(cells_txt).upper()
-        if "%T" in row_up or "TRANSMITTANCE" in row_up:
-            metadata.setdefault("YUNITS", "% Transmittance")
-        elif "ABSORBANCE" in row_up or "KUBELKA" in row_up or re.search(r"\bABS\b", row_up):
-            metadata.setdefault("YUNITS", "Absorbance")
-        if "NANOMETER" in row_up or "ULTRAVIOLET" in row_up or "V-770" in row_up:
-            metadata.setdefault("XUNITS", "NANOMETERS")
+        _apply_header_unit_hints(" ".join(cells_txt), metadata)
     return metadata
 
 
@@ -457,18 +482,69 @@ def _read_excel_sheets_bounded(file_bytes: bytes, ext: str) -> list[tuple[str, l
     return sheets
 
 
+def inspect_excel_sheets(file_bytes: bytes, filename: str) -> list[str]:
+    """Return worksheet names for ``.xlsx`` / ``.xls`` uploads, or ``[]`` for other formats."""
+    ext = Path(filename or "").suffix.lower()
+    if ext not in {".xlsx", ".xls"}:
+        return []
+    if not file_bytes:
+        raise SpectrumParseError("Yüklenen Excel dosyası boş.")
+
+    if ext == ".xlsx":
+        try:
+            wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True, read_only=True)
+            try:
+                return [str(name) for name in wb.sheetnames]
+            finally:
+                wb.close()
+        except Exception as exc:
+            raise SpectrumParseError(f"Excel (.xlsx) sayfaları okunamadı: {exc}") from exc
+
+    try:
+        wb_xls = xlrd.open_workbook(file_contents=file_bytes)
+        return [str(name) for name in wb_xls.sheet_names()]
+    except Exception as exc:
+        raise SpectrumParseError(f"Excel (.xls) sayfaları okunamadı: {exc}") from exc
+
+
 def _parse_excel(
-    file_bytes: bytes, ext: str
+    file_bytes: bytes,
+    ext: str,
+    sheet_name: str | None = None,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, str], str | None, str | None]:
-    """Scan all sheets in an Excel workbook and pick the cleanest valid FTIR spectrum."""
+    """Scan Excel worksheets (or a specific ``sheet_name``) and return clean FTIR XY."""
     sheet_list = _read_excel_sheets_bounded(file_bytes, ext)
     if not sheet_list:
         raise SpectrumParseError("Excel dosyasında okunabilir sayfa bulunamadı.")
 
+    if sheet_name is not None and sheet_name.strip():
+        target = sheet_name.strip()
+        matched = [(s_n, rows) for s_n, rows in sheet_list if s_n == target]
+        if not matched:
+            avail = ", ".join(s_n for s_n, _ in sheet_list)
+            raise SpectrumParseError(
+                f"Seçilen Excel sayfası ('{target}') bulunamadı. Mevcut sayfalar: {avail}"
+            )
+        s_n, rows = matched[0]
+        if not rows:
+            raise SpectrumParseError(f"'{s_n}' sayfası boş.")
+        sheet_meta = _parse_excel_header_metadata(rows)
+        wn_raw, y_raw = _extract_xy_from_rows(rows)
+        wn_rep, y_rep, repair_note = _repair_turkish_excel_scale(wn_raw, y_raw, sheet_meta)
+        finite_mask = np.isfinite(wn_rep) & np.isfinite(y_rep)
+        wn_rep = wn_rep[finite_mask]
+        y_rep = y_rep[finite_mask]
+        if len(wn_rep) > 1 and wn_rep[0] > wn_rep[-1]:
+            order = np.argsort(wn_rep)
+            wn_rep = wn_rep[order]
+            y_rep = y_rep[order]
+        _validate_mid_ir_axis(wn_rep, sheet_meta)
+        return wn_rep, y_rep, sheet_meta, s_n, repair_note
+
     best_candidate: tuple[tuple[int, float, int], np.ndarray, np.ndarray, dict[str, str], str, str | None] | None = None
     last_error: Exception | None = None
 
-    for sheet_name, rows in sheet_list:
+    for s_n, rows in sheet_list:
         if not rows:
             continue
         sheet_meta = _parse_excel_header_metadata(rows)
@@ -494,7 +570,7 @@ def _parse_excel(
         coverage = float(min(wn_rep[-1] - wn_rep[0], 4000.0))
         score = (clean_bonus, round(coverage, 1), len(wn_rep))
         if best_candidate is None or score > best_candidate[0]:
-            best_candidate = (score, wn_rep, y_rep, sheet_meta, sheet_name, repair_note)
+            best_candidate = (score, wn_rep, y_rep, sheet_meta, s_n, repair_note)
 
     if best_candidate is None:
         if last_error is not None:
@@ -697,7 +773,110 @@ def _parse_plain_text(file_bytes: bytes) -> tuple[np.ndarray, np.ndarray, dict[s
     return np.asarray(xs, dtype=np.float64), np.asarray(ys, dtype=np.float64), metadata
 
 
-def parse_uploaded_spectrum(file_bytes: bytes, filename: str) -> ParsedUploadSpectrum:
+def parse_generic_xy(
+    file_bytes: bytes,
+    filename: str,
+    sheet_name: str | None = None,
+) -> ParsedGenericXY:
+    """General-purpose XY curve parser for UV-Vis, XRD, TGA/DSC, and HPLC/GC uploads.
+
+    Reuses Excel, text/CSV/TSV/ASC/DPT, and JCAMP-DX readers without applying FTIR
+    mid-IR axis restrictions, enforcing NaN/Inf cleanup, ascending X order, Turkish
+    decimal support, and the 100,000-point cap.
+    """
+    if not file_bytes:
+        raise SpectrumParseError("Yüklenen dosya boş.")
+
+    ext = Path(filename or "data.txt").suffix.lower()
+    if ext in UNSUPPORTED_BINARY_EXTS:
+        raise UnsupportedSpectrumFormatError(BINARY_ERROR_MESSAGE_TR)
+
+    chosen_sheet: str | None = None
+    metadata: dict[str, str] = {}
+
+    if ext in {".xlsx", ".xls"}:
+        sheet_list = _read_excel_sheets_bounded(file_bytes, ext)
+        if not sheet_list:
+            raise SpectrumParseError("Excel dosyasında okunabilir sayfa bulunamadı.")
+        if sheet_name is not None and sheet_name.strip():
+            target = sheet_name.strip()
+            matched = [(s_n, rows) for s_n, rows in sheet_list if s_n == target]
+            if not matched:
+                avail = ", ".join(s_n for s_n, _ in sheet_list)
+                raise SpectrumParseError(
+                    f"Seçilen Excel sayfası ('{target}') bulunamadı. Mevcut sayfalar: {avail}"
+                )
+            sheet_list = matched
+
+        best: tuple[int, np.ndarray, np.ndarray, dict[str, str], str] | None = None
+        last_err: Exception | None = None
+        for s_n, rows in sheet_list:
+            if not rows:
+                continue
+            try:
+                meta_s = _parse_excel_header_metadata(rows)
+                xs_s, ys_s = _extract_xy_from_rows(rows)
+                mask = np.isfinite(xs_s) & np.isfinite(ys_s)
+                xs_s, ys_s = xs_s[mask], ys_s[mask]
+                if len(xs_s) < 20:
+                    raise SpectrumParseError(f"'{s_n}' sayfasında en az 20 sayısal nokta bulunamadı.")
+                if best is None or len(xs_s) > best[0]:
+                    best = (len(xs_s), xs_s, ys_s, meta_s, s_n)
+            except SpectrumParseError as exc:
+                last_err = exc
+                continue
+        if best is None:
+            raise (last_err or SpectrumParseError("Excel dosyasında geçerli X–Y veri sütunu bulunamadı."))
+        _, x_raw, y_raw, metadata, chosen_sheet = best
+        fmt = f"excel ({ext})"
+    elif ext in {".dx", ".jdx"}:
+        x_raw, y_raw, metadata = _parse_jcamp_bytes(file_bytes)
+        fmt = f"jcamp-dx ({ext})"
+    elif ext in {".txt", ".csv", ".tsv", ".asc", ".dpt", ""}:
+        x_raw, y_raw, metadata = _parse_plain_text(file_bytes)
+        for line in _decode_text_bytes(file_bytes[:8192]).splitlines()[:30]:
+            _apply_header_unit_hints(line, metadata)
+        fmt = f"text ({ext or '.txt'})"
+    else:
+        if b"\x00" in file_bytes[:1024]:
+            raise UnsupportedSpectrumFormatError(BINARY_ERROR_MESSAGE_TR)
+        x_raw, y_raw, metadata = _parse_plain_text(file_bytes)
+        for line in _decode_text_bytes(file_bytes[:8192]).splitlines()[:30]:
+            _apply_header_unit_hints(line, metadata)
+        fmt = f"text ({ext})"
+
+    finite_mask = np.isfinite(x_raw) & np.isfinite(y_raw)
+    x_clean = np.asarray(x_raw[finite_mask], dtype=np.float64)
+    y_clean = np.asarray(y_raw[finite_mask], dtype=np.float64)
+
+    if len(x_clean) < 20:
+        raise SpectrumParseError(f"Yetersiz veri noktası ({len(x_clean)}); en az 20 geçerli nokta gerekir.")
+    if len(x_clean) > MAX_SPECTRUM_POINTS:
+        raise SpectrumParseError(
+            f"Nokta sayısı çok yüksek ({len(x_clean)}); en fazla {MAX_SPECTRUM_POINTS} nokta desteklenir."
+        )
+
+    if x_clean[0] > x_clean[-1] or not np.all(np.diff(x_clean) >= 0):
+        order = np.argsort(x_clean, kind="mergesort")
+        x_clean = x_clean[order]
+        y_clean = y_clean[order]
+
+    return ParsedGenericXY(
+        filename=filename,
+        file_format=fmt,
+        x=x_clean,
+        y=y_clean,
+        n_points=int(len(x_clean)),
+        metadata=metadata,
+        sheet_name=chosen_sheet,
+    )
+
+
+def parse_uploaded_spectrum(
+    file_bytes: bytes,
+    filename: str,
+    sheet_name: str | None = None,
+) -> ParsedUploadSpectrum:
     """Universal FTIR spectrum parser supporting Excel, text/CSV/ASC/DPT, and JCAMP-DX."""
     if not file_bytes:
         raise SpectrumParseError("Yüklenen dosya boş.")
@@ -707,24 +886,26 @@ def parse_uploaded_spectrum(file_bytes: bytes, filename: str) -> ParsedUploadSpe
         raise UnsupportedSpectrumFormatError(BINARY_ERROR_MESSAGE_TR)
 
     if ext in {".xlsx", ".xls"}:
-        wn_raw, y_raw, metadata, sheet_name, repair_note = _parse_excel(file_bytes, ext)
+        wn_raw, y_raw, metadata, chosen_sheet, repair_note = _parse_excel(
+            file_bytes, ext, sheet_name=sheet_name
+        )
         fmt = f"excel ({ext})"
     elif ext in {".dx", ".jdx"}:
         wn_raw, y_raw, metadata = _parse_jcamp_bytes(file_bytes)
         fmt = f"jcamp-dx ({ext})"
-        sheet_name, repair_note = None, None
+        chosen_sheet, repair_note = None, None
     elif ext in {".txt", ".csv", ".tsv", ".asc", ".dpt", ""}:
         wn_raw, y_raw, metadata = _parse_plain_text(file_bytes)
         fmt = f"text ({ext or '.txt'})"
         wn_raw, y_raw, repair_note = _repair_turkish_excel_scale(wn_raw, y_raw, metadata)
-        sheet_name = None
+        chosen_sheet = None
     else:
         if b"\x00" in file_bytes[:1024]:
             raise UnsupportedSpectrumFormatError(BINARY_ERROR_MESSAGE_TR)
         wn_raw, y_raw, metadata = _parse_plain_text(file_bytes)
         fmt = f"text ({ext})"
         wn_raw, y_raw, repair_note = _repair_turkish_excel_scale(wn_raw, y_raw, metadata)
-        sheet_name = None
+        chosen_sheet = None
 
     finite_mask = np.isfinite(wn_raw) & np.isfinite(y_raw)
     wn_raw = wn_raw[finite_mask]
@@ -750,7 +931,7 @@ def parse_uploaded_spectrum(file_bytes: bytes, filename: str) -> ParsedUploadSpe
         converted_to_absorbance=converted,
         n_native_points=int(len(wn_raw)),
         metadata=metadata,
-        sheet_name=sheet_name,
+        sheet_name=chosen_sheet,
         repair_note=repair_note,
     )
 
@@ -887,14 +1068,30 @@ def _extract_broad_bands(
     return broad_list
 
 
+PEAK_SENSITIVITY_PROFILES: dict[str, tuple[float, float, int]] = {
+    "low": (0.06, 0.02, 16),
+    "medium": (0.03, 0.012, 22),
+    "high": (0.015, 0.006, 32),
+}
+
+
 def _extract_peaks(
     wn_asc: np.ndarray,
     raw_asc: np.ndarray,
     als_asc: np.ndarray,
+    peak_sensitivity: str = "medium",
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Extract significant sharp + broad O–H/N–H + boundary lattice peaks with IR region hints."""
+    sens_key = (peak_sensitivity or "medium").strip().lower()
+    if sens_key not in PEAK_SENSITIVITY_PROFILES:
+        raise ValueError(
+            f"Geçersiz pik hassasiyeti: '{peak_sensitivity}'. "
+            "Desteklenen değerler: 'low', 'medium', 'high'."
+        )
+    prom_ratio, min_prom, max_peaks = PEAK_SENSITIVITY_PROFILES[sens_key]
+
     span = float(max(als_asc.max() - max(0.0, float(np.percentile(als_asc, 10))), 1e-6))
-    prom_thr = max(0.03 * span, 0.012)
+    prom_thr = max(prom_ratio * span, min_prom)
 
     pk_idx, _ = find_peaks(als_asc, prominence=prom_thr, distance=4)
     if len(pk_idx) == 0:
@@ -960,11 +1157,11 @@ def _extract_peaks(
             }
         )
 
-    if len(peaks) > 22:
+    if len(peaks) > max_peaks:
         # Always preserve broad O-H/N-H and boundary bands + top strong fingerprint peaks
         priority = [p for p in peaks if p["is_broad_band"] or p["is_boundary_band"]]
         others = [p for p in peaks if not (p["is_broad_band"] or p["is_boundary_band"])]
-        others = sorted(others, key=lambda p: p["relative_strength_pct"], reverse=True)[: max(0, 22 - len(priority))]
+        others = sorted(others, key=lambda p: p["relative_strength_pct"], reverse=True)[: max(0, max_peaks - len(priority))]
         peaks = sorted(priority + others, key=lambda p: p["wavenumber_cm1"], reverse=True)
 
     clean_broad = [
@@ -1058,6 +1255,11 @@ class FTIRAnalyzer:
             self.meta_payload = json.load(fh)
         self.ref_records: list[dict[str, Any]] = self.meta_payload["records"]
 
+        self.inorg_class_counts: dict[str, int] = {}
+        for rec in self.ref_records:
+            cc = str(rec.get("chem_class", ""))
+            self.inorg_class_counts[cc] = self.inorg_class_counts.get(cc, 0) + 1
+
         prep_cfg = self.cfg["preprocessing"]
         self.co2_low = float(prep_cfg["co2_band"]["min_wavenumber"])
         self.co2_high = float(prep_cfg["co2_band"]["max_wavenumber"])
@@ -1105,6 +1307,7 @@ class FTIRAnalyzer:
             top_matches.append(
                 {
                     "rank": len(top_matches) + 1,
+                    "ref_index": int(r_idx),
                     "similarity": round(float(sims[r_idx]), 4),
                     "id": rec["id"],
                     "sample_id": rec["sample_id"],
@@ -1121,14 +1324,37 @@ class FTIRAnalyzer:
                 break
         return top_matches
 
+    def get_reference_spectrum(self, ref_index: int) -> dict[str, Any]:
+        """Return zero-overhead unit-normalized reference spectrum & metadata for Mirror Plot."""
+        if ref_index < 0 or ref_index >= len(self.ref_records):
+            raise KeyError(f"Referans indeksi aralık dışında: {ref_index}")
+        rec = self.ref_records[ref_index]
+        vec = self.X_ref_unit[ref_index]
+        return {
+            "ref_index": int(ref_index),
+            "id": rec["id"],
+            "sample_id": rec["sample_id"],
+            "label": rec["label"],
+            "chem_class": rec["chem_class"],
+            "material_superclass": rec.get("material_superclass", rec["chem_class"]),
+            "source": rec["source"],
+            "technique": rec["technique"],
+            "instrument": rec.get("instrument", ""),
+            "chemical_info": format_chemical_formula(rec.get("chemical_info", "")),
+            "wavenumbers_cm1": np.round(self.wn_axis[::-1], 2).tolist(),
+            "als_snv_unit": np.round(vec[::-1].astype(np.float64), 6).tolist(),
+        }
+
     def analyze_bytes(
         self,
         file_bytes: bytes,
         filename: str,
         ood_threshold: float = 0.70,
+        sheet_name: str | None = None,
+        peak_sensitivity: str = "medium",
     ) -> dict[str, Any]:
         """Parse uploaded bytes, preserve native range for display/peaks, and run ML + OOD."""
-        parsed = parse_uploaded_spectrum(file_bytes, filename)
+        parsed = parse_uploaded_spectrum(file_bytes, filename, sheet_name=sheet_name)
         x_min, x_max = float(parsed.wavenumbers.min()), float(parsed.wavenumbers.max())
 
         coverage_warning = None
@@ -1144,7 +1370,24 @@ class FTIRAnalyzer:
             parsed.wavenumbers, parsed.absorbance
         )
         disp_trans = _abs_to_transmittance_pct(disp_raw)
-        peaks, broad_bands = _extract_peaks(disp_wn, disp_raw, disp_als)
+        peaks, broad_bands = _extract_peaks(
+            disp_wn, disp_raw, disp_als, peak_sensitivity=peak_sensitivity
+        )
+
+        # Savitzky-Golay 2nd derivative curve aligned cleanly with display wavenumbers
+        dx_disp = float(np.median(np.diff(disp_wn))) if len(disp_wn) > 2 else 4.0
+        sg_win = min(13, len(disp_als) if len(disp_als) % 2 == 1 else len(disp_als) - 1)
+        if sg_win >= 5:
+            second_deriv = savgol_filter(
+                disp_als,
+                window_length=sg_win,
+                polyorder=3,
+                deriv=2,
+                delta=max(dx_disp, 1e-3),
+                mode="interp",
+            )
+        else:
+            second_deriv = np.zeros_like(disp_als)
 
         # Deterministic moisture & CO2 diagnostics on native spectrum
         co2_mask = (disp_wn >= self.co2_low) & (disp_wn <= self.co2_high)
@@ -1206,11 +1449,13 @@ class FTIRAnalyzer:
             and top1_class in inorg_5_set
             and top1_class != inorg_pred
         )
+        n_pred_cnt = self.inorg_class_counts.get(inorg_pred, 0)
+        n_top1_cnt = self.inorg_class_counts.get(str(top1_class or ""), 0)
         conflict_warning = (
             f"Bant çakışması / sınıf dengesizliği uyarısı: Alt sınıf tahmini ('{inorg_pred}') "
             f"ile 1. kütüphane eşleşmesinin sınıfı ('{top1_class}') farklıdır. Özellikle 900–1150 cm⁻¹ "
-            "bölgesinde Silikat / Fosfat / Sülfat bant örtüşmeleri ve eğitim setindeki sınıf dağılımı "
-            "(Silicate: 779, Phosphate: 131) nedeniyle kütüphane eşleşmesi ile pikler birlikte değerlendirilmelidir."
+            f"bölgesinde bant örtüşmeleri ve eğitim setindeki sınıf dağılımı ({inorg_pred}: {n_pred_cnt}, "
+            f"{top1_class}: {n_top1_cnt}) nedeniyle kütüphane eşleşmesi ile pikler birlikte değerlendirilmelidir."
             if has_conflict
             else None
         )
@@ -1241,6 +1486,7 @@ class FTIRAnalyzer:
                 "raw_absorbance": np.round(disp_raw[::-1], 5).tolist(),
                 "raw_transmittance_pct": np.round(disp_trans[::-1], 2).tolist(),
                 "als_corrected": np.round(disp_als[::-1], 5).tolist(),
+                "second_derivative": np.round(second_deriv[::-1], 6).tolist(),
                 "grid_wavenumbers_cm1": np.round(self.wn_axis[::-1], 2).tolist(),
                 "als_snv": np.round(snv_1d[::-1], 5).tolist(),
             },
@@ -1281,6 +1527,7 @@ class FTIRAnalyzer:
     def compare_spectra(
         self,
         files: list[tuple[str, bytes]],
+        sheet_names: list[str | None] | None = None,
     ) -> dict[str, Any]:
         """Compare 2 or 3 FTIR spectra: overlay, cosine similarity, and peak shifts (Δν)."""
         if not (2 <= len(files) <= 3):
@@ -1288,7 +1535,14 @@ class FTIRAnalyzer:
                 f"Çoklu karşılaştırma için 2 veya 3 spektrum gerekir (gelen: {len(files)})."
             )
 
-        parsed_list = [parse_uploaded_spectrum(b, fn) for fn, b in files]
+        parsed_list = [
+            parse_uploaded_spectrum(
+                b,
+                fn,
+                sheet_name=(sheet_names[idx] if sheet_names and idx < len(sheet_names) else None),
+            )
+            for idx, (fn, b) in enumerate(files)
+        ]
         overlap_lo = max(float(p.wavenumbers.min()) for p in parsed_list)
         overlap_hi = min(4000.0, min(float(p.wavenumbers.max()) for p in parsed_list))
         if overlap_hi - overlap_lo < 200.0:
@@ -1338,6 +1592,7 @@ class FTIRAnalyzer:
                         round(float(parsed.wavenumbers.max()), 2),
                     ],
                     "raw_absorbance": np.round(raw_mat[idx][::-1], 5).tolist(),
+                    "raw_transmittance_pct": np.round(_abs_to_transmittance_pct(raw_mat[idx])[::-1], 2).tolist(),
                     "als_corrected": np.round(als_mat[idx][::-1], 5).tolist(),
                     "als_l2": np.round(l2_mat[idx][::-1], 5).tolist(),
                     "peaks": pks,
