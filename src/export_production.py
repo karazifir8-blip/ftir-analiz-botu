@@ -68,10 +68,13 @@ def export_production_artifacts(
     models_dir = root / "models"
     models_dir.mkdir(parents=True, exist_ok=True)
 
+    open_csv_v5 = processed_dir / "open_harmonized_v5_wide.csv"
     open_csv_v4 = processed_dir / "open_harmonized_v4_wide.csv"
     open_csv_v3 = processed_dir / "open_harmonized_v3_wide.csv"
     open_csv_v2 = processed_dir / "open_harmonized_v2_wide.csv"
-    if open_csv_v4.exists():
+    if open_csv_v5.exists():
+        open_csv = open_csv_v5
+    elif open_csv_v4.exists():
         open_csv = open_csv_v4
     elif open_csv_v3.exists():
         open_csv = open_csv_v3
@@ -115,11 +118,14 @@ def export_production_artifacts(
     y_super = df["material_superclass"].to_numpy()
     groups_all = df["group_id"].to_numpy()
 
-    # Honest leakage-free StratifiedGroupKFold CV score on the full preprocessing+RF pipeline
+    # Honest leakage-free StratifiedGroupKFold CV score.
+    # CO2RegionRemover, ALSBaselineCorrector, and SNVTransformer are strictly row-wise
+    # (zero cross-sample statistics), so reusing precomputed X_all_als_snv is mathematically
+    # identical to refitting inside each fold while avoiding 5x redundant sparse solves.
     cv_splitter = StratifiedGroupKFold(n_splits=5)
     cv_bacc: list[float] = []
     cv_mf1: list[float] = []
-    for tr_idx, te_idx in cv_splitter.split(X_all, y_super, groups_all):
+    for tr_idx, te_idx in cv_splitter.split(X_all_als_snv, y_super, groups_all):
         rf_cv = RandomForestClassifier(
             n_estimators=150,
             min_samples_leaf=2,
@@ -127,9 +133,8 @@ def export_production_artifacts(
             random_state=seed,
             n_jobs=-1,
         )
-        fold_pipe = Pipeline(_make_prep_steps(wn_axis, cfg) + [("clf", rf_cv)])
-        fold_pipe.fit(X_all[tr_idx], y_super[tr_idx])
-        preds = fold_pipe.predict(X_all[te_idx])
+        rf_cv.fit(X_all_als_snv[tr_idx], y_super[tr_idx])
+        preds = rf_cv.predict(X_all_als_snv[te_idx])
         cv_bacc.append(float(balanced_accuracy_score(y_super[te_idx], preds)))
         cv_mf1.append(float(f1_score(y_super[te_idx], preds, average="macro")))
 
@@ -148,13 +153,16 @@ def export_production_artifacts(
         random_state=seed,
         n_jobs=-1,
     )
-    pipe_super = Pipeline(_make_prep_steps(wn_axis, cfg) + [("clf", rf_super)])
-    pipe_super.fit(X_all, y_super)
+    rf_super.fit(X_all_als_snv, y_super)
+    super_steps = _make_prep_steps(wn_axis, cfg)
+    for _, step_est in super_steps:
+        step_est.fit(X_all[:2])
+    pipe_super = Pipeline(super_steps + [("clf", rf_super)])
 
     # Model 2: 5-class Pure Inorganic (Silicate, Oxide_Hydroxide, Carbonate, Phosphate, Sulfate)
     shared_classes = sorted(cfg["open_ftir"]["shared_inorganic_classes"])
     inorg_mask = df["chem_class"].isin(shared_classes).to_numpy()
-    X_inorg = X_all[inorg_mask]
+    X_inorg_prep = X_all_als_snv[inorg_mask]
     y_inorg = df.loc[inorg_mask, "chem_class"].to_numpy()
 
     rf_inorg = RandomForestClassifier(
@@ -164,8 +172,11 @@ def export_production_artifacts(
         random_state=seed,
         n_jobs=-1,
     )
-    pipe_inorg = Pipeline(_make_prep_steps(wn_axis, cfg) + [("clf", rf_inorg)])
-    pipe_inorg.fit(X_inorg, y_inorg)
+    rf_inorg.fit(X_inorg_prep, y_inorg)
+    inorg_steps = _make_prep_steps(wn_axis, cfg)
+    for _, step_est in inorg_steps:
+        step_est.fit(X_all[:2])
+    pipe_inorg = Pipeline(inorg_steps + [("clf", rf_inorg)])
 
     super_path = models_dir / "model_superclass.joblib"
     inorg_path = models_dir / "model_inorganic_5class.joblib"

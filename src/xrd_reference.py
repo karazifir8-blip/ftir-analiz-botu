@@ -779,7 +779,266 @@ EXTRA_STANDARD_PHASES: list[dict[str, Any]] = [{'phase_id': 'Ag2O_cubic',
             [4.32, 85.0, '(11-1)'],
             [3.77, 100.0, '(20-2)'],
             [3.65, 65.0, '(002)'],
-            [3.35, 55.0, '(21-2)']]}]
+            [3.35, 55.0, '(21-2)']]},
+ {'phase_id': 'LiFePO4_olivine',
+  'phase_name': 'LiFePO₄ (Lityum Demir Fosfat / Katot)',
+  'formula': 'LiFePO4',
+  'crystal_system': 'Orthorhombic',
+  'category': 'Fosfat / Arsenat',
+  'reference_code': 'ICDD 81-1173 / COD-2100916',
+  'peaks': [[5.17, 32.0, '(200)'], [4.27, 88.0, '(101)'], [3.92, 42.0, '(210)'], [3.48, 95.0, '(111)'], [3.01, 100.0, '(211)'], [2.78, 30.0, '(301)'], [2.52, 72.0, '(311)'], [2.27, 25.0, '(401)']]},
+ {'phase_id': 'LiCoO2_layered',
+  'phase_name': 'LiCoO₂ (Lityum Kobalt Oksit / Katot)',
+  'formula': 'LiCoO2',
+  'crystal_system': 'Trigonal',
+  'category': 'Oksit',
+  'reference_code': 'ICDD 50-0653',
+  'peaks': [[4.68, 100.0, '(003)'], [2.40, 35.0, '(101)'], [2.34, 15.0, '(006)'], [2.00, 62.0, '(104)'], [1.56, 20.0, '(107)'], [1.43, 28.0, '(018)'], [1.40, 30.0, '(110)']]},
+ {'phase_id': 'LiMn2O4_spinel',
+  'phase_name': 'LiMn₂O₄ (Spinel Katot)',
+  'formula': 'LiMn2O4',
+  'crystal_system': 'Cubic',
+  'category': 'Oksit',
+  'reference_code': 'ICDD 35-0782',
+  'peaks': [[4.76, 100.0, '(111)'], [2.48, 45.0, '(311)'], [2.38, 15.0, '(222)'], [2.06, 62.0, '(400)'], [1.68, 14.0, '(331)'], [1.58, 28.0, '(511)'], [1.46, 35.0, '(440)']]},
+ {'phase_id': 'LaFeO3_perovskite',
+  'phase_name': 'LaFeO₃ (Lantan Ferrit Perovskit)',
+  'formula': 'LaFeO3',
+  'crystal_system': 'Orthorhombic',
+  'category': 'Oksit',
+  'reference_code': 'ICDD 37-1493',
+  'peaks': [[3.93, 38.0, '(101)'], [2.78, 100.0, '(121)'], [2.27, 25.0, '(220)'], [1.96, 35.0, '(202)'], [1.75, 16.0, '(240)'], [1.60, 30.0, '(242)'], [1.39, 18.0, '(400)']]},
+ {'phase_id': 'BiFeO3_rhombo',
+  'phase_name': 'BiFeO₃ (Bizmut Ferrit Multiferroik)',
+  'formula': 'BiFeO3',
+  'crystal_system': 'Trigonal',
+  'category': 'Oksit',
+  'reference_code': 'ICDD 71-2494',
+  'peaks': [[3.96, 65.0, '(012)'], [2.81, 100.0, '(104)'], [2.78, 92.0, '(110)'], [2.28, 30.0, '(024)'], [1.98, 28.0, '(202)'], [1.76, 18.0, '(116)'], [1.62, 32.0, '(214)']]},
+ {'phase_id': 'CoFe2O4_spinel',
+  'phase_name': 'CoFe₂O₄ (Kobalt Ferrit Spinel)',
+  'formula': 'CoFe2O4',
+  'crystal_system': 'Cubic',
+  'category': 'Oksit',
+  'reference_code': 'ICDD 22-1086',
+  'peaks': [[4.85, 14.0, '(111)'], [2.97, 34.0, '(220)'], [2.53, 100.0, '(311)'], [2.42, 10.0, '(222)'], [2.10, 24.0, '(400)'], [1.71, 14.0, '(422)'], [1.61, 32.0, '(511)'], [1.48, 42.0, '(440)']]},
+ {'phase_id': 'NiFe2O4_spinel',
+  'phase_name': 'NiFe₂O₄ (Nikel Ferrit Spinel)',
+  'formula': 'NiFe2O4',
+  'crystal_system': 'Cubic',
+  'category': 'Oksit',
+  'reference_code': 'ICDD 10-0325',
+  'peaks': [[4.82, 16.0, '(111)'], [2.95, 32.0, '(220)'], [2.51, 100.0, '(311)'], [2.09, 24.0, '(400)'], [1.70, 12.0, '(422)'], [1.60, 30.0, '(511)'], [1.48, 40.0, '(440)']]},
+ {'phase_id': 'ZnFe2O4_spinel',
+  'phase_name': 'ZnFe₂O₄ (Çinko Ferrit Spinel)',
+  'formula': 'ZnFe2O4',
+  'crystal_system': 'Cubic',
+  'category': 'Oksit',
+  'reference_code': 'ICDD 22-1012',
+  'peaks': [[4.88, 12.0, '(111)'], [2.99, 36.0, '(220)'], [2.55, 100.0, '(311)'], [2.11, 22.0, '(400)'], [1.72, 14.0, '(422)'], [1.63, 30.0, '(511)'], [1.49, 44.0, '(440)']]},
+ {'phase_id': 'MgAl2O4_spinel',
+  'phase_name': 'MgAl₂O₄ (Magnezyum Alüminat Spinel)',
+  'formula': 'MgAl2O4',
+  'crystal_system': 'Cubic',
+  'category': 'Oksit',
+  'reference_code': 'ICDD 21-1152',
+  'peaks': [[4.67, 45.0, '(111)'], [2.86, 40.0, '(220)'], [2.44, 100.0, '(311)'], [2.02, 58.0, '(400)'], [1.56, 45.0, '(511)'], [1.43, 56.0, '(440)'], [1.23, 12.0, '(533)']]},
+ {'phase_id': 'CuFe2O4_spinel',
+  'phase_name': 'CuFe₂O₄ (Bakır Ferrit Spinel)',
+  'formula': 'CuFe2O4',
+  'crystal_system': 'Tetragonal',
+  'category': 'Oksit',
+  'reference_code': 'ICDD 34-0425',
+  'peaks': [[4.86, 15.0, '(101)'], [2.96, 35.0, '(112)'], [2.52, 100.0, '(211)'], [2.42, 18.0, '(202)'], [2.09, 25.0, '(220)'], [1.61, 28.0, '(321)'], [1.48, 38.0, '(400)']]},
+ {'phase_id': 'ZSM5_MFI',
+  'phase_name': 'ZSM-5 (MFI Zeolit Katalizör)',
+  'formula': 'NanAlnSi96-nO192',
+  'crystal_system': 'Orthorhombic',
+  'category': 'Silikat',
+  'reference_code': 'IZA MFI / ICDD 44-0003',
+  'peaks': [[11.18, 72.0, '(011)'], [10.02, 54.0, '(200)'], [9.75, 32.0, '(020)'], [3.85, 100.0, '(501)'], [3.82, 68.0, '(051)'], [3.72, 48.0, '(151)'], [3.65, 35.0, '(303)'], [3.00, 18.0, '(503)']]},
+ {'phase_id': 'Zeolite_Y_FAU',
+  'phase_name': 'Zeolit Y (FAU Faujasit)',
+  'formula': 'Na56Al56Si136O384',
+  'crystal_system': 'Cubic',
+  'category': 'Silikat',
+  'reference_code': 'IZA FAU / ICDD 39-1380',
+  'peaks': [[14.29, 100.0, '(111)'], [8.75, 22.0, '(220)'], [7.46, 18.0, '(311)'], [5.68, 42.0, '(331)'], [4.38, 16.0, '(440)'], [3.77, 36.0, '(533)'], [3.31, 30.0, '(642)'], [2.86, 26.0, '(555)']]},
+ {'phase_id': 'Zeolite_A_LTA',
+  'phase_name': 'Zeolit A (LTA Moleküler Elek)',
+  'formula': 'Na12Al12Si12O48',
+  'crystal_system': 'Cubic',
+  'category': 'Silikat',
+  'reference_code': 'IZA LTA / ICDD 39-0222',
+  'peaks': [[12.29, 100.0, '(200)'], [8.69, 68.0, '(220)'], [7.10, 50.0, '(222)'], [5.50, 26.0, '(420)'], [4.10, 48.0, '(600)'], [3.71, 65.0, '(622)'], [3.29, 52.0, '(642)'], [2.98, 62.0, '(820)']]},
+ {'phase_id': 'SiC_beta_3C',
+  'phase_name': 'β-SiC (3C Kübik Silisyum Karbür)',
+  'formula': 'SiC',
+  'crystal_system': 'Cubic',
+  'category': 'Karbon / Nitrür / MOF',
+  'reference_code': 'ICDD 29-1129',
+  'peaks': [[2.52, 100.0, '(111)'], [2.18, 22.0, '(200)'], [1.54, 42.0, '(220)'], [1.31, 28.0, '(311)'], [1.26, 8.0, '(222)']]},
+ {'phase_id': 'Si3N4_alpha',
+  'phase_name': 'α-Si₃N₄ (Silisyum Nitrür Seramik)',
+  'formula': 'Si3N4',
+  'crystal_system': 'Trigonal',
+  'category': 'Karbon / Nitrür / MOF',
+  'reference_code': 'ICDD 41-0360',
+  'peaks': [[4.31, 78.0, '(101)'], [3.88, 52.0, '(110)'], [3.37, 45.0, '(200)'], [2.89, 88.0, '(201)'], [2.59, 100.0, '(102)'], [2.54, 92.0, '(210)'], [2.32, 58.0, '(211)'], [2.08, 42.0, '(301)']]},
+ {'phase_id': 'AlN_wurtzite',
+  'phase_name': 'AlN (Alüminyum Nitrür)',
+  'formula': 'AlN',
+  'crystal_system': 'Hexagonal',
+  'category': 'Karbon / Nitrür / MOF',
+  'reference_code': 'ICDD 25-1133',
+  'peaks': [[2.70, 100.0, '(100)'], [2.49, 60.0, '(002)'], [2.37, 82.0, '(101)'], [1.83, 25.0, '(102)'], [1.56, 38.0, '(110)'], [1.41, 26.0, '(103)'], [1.32, 22.0, '(112)']]},
+ {'phase_id': 'hBN_hex',
+  'phase_name': 'h-BN (Hekzagonal Bor Nitrür)',
+  'formula': 'BN',
+  'crystal_system': 'Hexagonal',
+  'category': 'Karbon / Nitrür / MOF',
+  'reference_code': 'ICDD 34-0421',
+  'peaks': [[3.33, 100.0, '(002)'], [2.17, 18.0, '(100)'], [2.06, 12.0, '(101)'], [1.82, 10.0, '(102)'], [1.67, 14.0, '(004)'], [1.25, 8.0, '(110)']]},
+ {'phase_id': 'WC_hex',
+  'phase_name': 'WC (Tungsten Karbür)',
+  'formula': 'WC',
+  'crystal_system': 'Hexagonal',
+  'category': 'Karbon / Nitrür / MOF',
+  'reference_code': 'ICDD 51-0939',
+  'peaks': [[2.84, 48.0, '(001)'], [2.52, 100.0, '(100)'], [1.88, 92.0, '(101)'], [1.45, 22.0, '(110)'], [1.29, 25.0, '(111)'], [1.26, 16.0, '(200)'], [1.15, 18.0, '(201)']]},
+ {'phase_id': 'TiN_cubic',
+  'phase_name': 'TiN (Titanyum Nitrür)',
+  'formula': 'TiN',
+  'crystal_system': 'Cubic',
+  'category': 'Karbon / Nitrür / MOF',
+  'reference_code': 'ICDD 38-1420',
+  'peaks': [[2.45, 72.0, '(111)'], [2.12, 100.0, '(200)'], [1.50, 50.0, '(220)'], [1.28, 28.0, '(311)'], [1.22, 14.0, '(222)']]},
+ {'phase_id': 'TiC_cubic',
+  'phase_name': 'TiC (Titanyum Karbür)',
+  'formula': 'TiC',
+  'crystal_system': 'Cubic',
+  'category': 'Karbon / Nitrür / MOF',
+  'reference_code': 'ICDD 32-1383',
+  'peaks': [[2.50, 78.0, '(111)'], [2.16, 100.0, '(200)'], [1.53, 52.0, '(220)'], [1.30, 30.0, '(311)'], [1.25, 16.0, '(222)']]},
+ {'phase_id': 'WS2_2H',
+  'phase_name': '2H-WS₂ (Tungsten Disülfür)',
+  'formula': 'WS2',
+  'crystal_system': 'Hexagonal',
+  'category': 'Sülfür',
+  'reference_code': 'ICDD 08-0237',
+  'peaks': [[6.18, 100.0, '(002)'], [3.09, 24.0, '(004)'], [2.73, 42.0, '(100)'], [2.67, 50.0, '(101)'], [2.28, 52.0, '(103)'], [1.83, 30.0, '(105)'], [1.58, 25.0, '(110)']]},
+ {'phase_id': 'PbS_galena',
+  'phase_name': 'PbS (Galen / Kurşun Sülfür)',
+  'formula': 'PbS',
+  'crystal_system': 'Cubic',
+  'category': 'Sülfür',
+  'reference_code': 'ICDD 05-0592',
+  'peaks': [[3.43, 84.0, '(111)'], [2.97, 100.0, '(200)'], [2.10, 57.0, '(220)'], [1.79, 35.0, '(311)'], [1.71, 16.0, '(222)'], [1.33, 18.0, '(420)']]},
+ {'phase_id': 'AgBr_bromyrite',
+  'phase_name': 'AgBr (Gümüş Bromür / Bromirit)',
+  'formula': 'AgBr',
+  'crystal_system': 'Cubic',
+  'category': 'Halojenür',
+  'reference_code': 'ICDD 06-0438',
+  'peaks': [[2.89, 100.0, '(200)'], [2.04, 62.0, '(220)'], [1.67, 18.0, '(222)'], [1.29, 16.0, '(420)'], [1.18, 12.0, '(422)']]},
+ {'phase_id': 'AgI_beta',
+  'phase_name': 'β-AgI (Gümüş İyodür)',
+  'formula': 'AgI',
+  'crystal_system': 'Hexagonal',
+  'category': 'Halojenür',
+  'reference_code': 'ICDD 09-0374',
+  'peaks': [[3.98, 60.0, '(100)'], [3.75, 100.0, '(002)'], [3.51, 30.0, '(101)'], [2.73, 22.0, '(102)'], [2.30, 82.0, '(110)'], [1.96, 52.0, '(112)']]},
+ {'phase_id': 'Na2CO3_natrite',
+  'phase_name': 'Na₂CO₃ (Sodyum Karbonat)',
+  'formula': 'Na2CO3',
+  'crystal_system': 'Monoclinic',
+  'category': 'Karbonat',
+  'reference_code': 'ICDD 37-0451',
+  'peaks': [[3.44, 24.0, '(002)'], [2.96, 100.0, '(112)'], [2.71, 60.0, '(11-2)'], [2.55, 56.0, '(310)'], [2.36, 58.0, '(112)'], [2.18, 32.0, '(400)'], [1.89, 28.0, '(31-2)']]},
+ {'phase_id': 'NaHCO3_nahcolite',
+  'phase_name': 'NaHCO₃ (Sodyum Bikarbonat / Nahkolit)',
+  'formula': 'NaHCO3',
+  'crystal_system': 'Monoclinic',
+  'category': 'Karbonat',
+  'reference_code': 'ICDD 15-0700',
+  'peaks': [[4.06, 20.0, '(110)'], [2.97, 100.0, '(111)'], [2.60, 85.0, '(012)'], [2.42, 22.0, '(131)'], [2.21, 30.0, '(12-2)'], [2.04, 28.0, '(141)'], [1.91, 20.0, '(210)']]},
+ {'phase_id': 'NH4Cl_salammoniac',
+  'phase_name': 'NH₄Cl (Amonyum Klorür)',
+  'formula': 'NH4Cl',
+  'crystal_system': 'Cubic',
+  'category': 'Halojenür',
+  'reference_code': 'ICDD 07-0007',
+  'peaks': [[3.87, 25.0, '(100)'], [2.74, 100.0, '(110)'], [2.24, 12.0, '(111)'], [1.94, 16.0, '(200)'], [1.58, 22.0, '(211)'], [1.37, 10.0, '(220)']]},
+ {'phase_id': 'K2SO4_arcanite',
+  'phase_name': 'K₂SO₄ (Potasyum Sülfat / Arkanit)',
+  'formula': 'K2SO4',
+  'crystal_system': 'Orthorhombic',
+  'category': 'Sülfat',
+  'reference_code': 'ICDD 05-0613',
+  'peaks': [[4.18, 30.0, '(021)'], [3.00, 100.0, '(130)'], [2.90, 92.0, '(112)'], [2.88, 65.0, '(200)'], [2.42, 30.0, '(041)'], [2.09, 32.0, '(222)'], [1.88, 22.0, '(042)']]},
+ {'phase_id': 'Na2SO4_thenardite',
+  'phase_name': 'Na₂SO₄ (Sodyum Sülfat / Tenardit)',
+  'formula': 'Na2SO4',
+  'crystal_system': 'Orthorhombic',
+  'category': 'Sülfat',
+  'reference_code': 'ICDD 37-1465',
+  'peaks': [[4.66, 72.0, '(111)'], [3.84, 22.0, '(022)'], [3.18, 52.0, '(131)'], [3.08, 48.0, '(040)'], [2.78, 100.0, '(113)'], [2.64, 50.0, '(220)'], [1.86, 30.0, '(062)']]},
+ {'phase_id': 'CuSO4_5H2O',
+  'phase_name': 'CuSO₄·5H₂O (Bakır(II) Sülfat Pentahidrat)',
+  'formula': 'CuSO4.5H2O',
+  'crystal_system': 'Triclinic',
+  'category': 'Sülfat',
+  'reference_code': 'ICDD 11-0646',
+  'peaks': [[5.48, 55.0, '(0-11)'], [4.73, 100.0, '(1-10)'], [3.99, 65.0, '(10-1)'], [3.71, 88.0, '(11-1)'], [3.30, 50.0, '(1-20)'], [3.05, 42.0, '(20-1)'], [2.75, 48.0, '(02-2)']]},
+ {'phase_id': 'Fe_alpha_BCC',
+  'phase_name': 'α-Fe (Metalik Demir, BCC)',
+  'formula': 'Fe',
+  'crystal_system': 'Cubic',
+  'category': 'Metal / Element',
+  'reference_code': 'ICDD 06-0696',
+  'peaks': [[2.03, 100.0, '(110)'], [1.43, 20.0, '(200)'], [1.17, 30.0, '(211)'], [1.01, 10.0, '(220)']]},
+ {'phase_id': 'Al_FCC',
+  'phase_name': 'Al (Metalik Alüminyum, FCC)',
+  'formula': 'Al',
+  'crystal_system': 'Cubic',
+  'category': 'Metal / Element',
+  'reference_code': 'ICDD 04-0787',
+  'peaks': [[2.34, 100.0, '(111)'], [2.02, 47.0, '(200)'], [1.43, 22.0, '(220)'], [1.22, 24.0, '(311)'], [1.17, 7.0, '(222)']]},
+ {'phase_id': 'Ni_FCC',
+  'phase_name': 'Ni (Metalik Nikel, FCC)',
+  'formula': 'Ni',
+  'crystal_system': 'Cubic',
+  'category': 'Metal / Element',
+  'reference_code': 'ICDD 04-0850',
+  'peaks': [[2.03, 100.0, '(111)'], [1.76, 42.0, '(200)'], [1.25, 21.0, '(220)'], [1.06, 20.0, '(311)']]},
+ {'phase_id': 'Au_FCC',
+  'phase_name': 'Au (Metalik Altın, FCC)',
+  'formula': 'Au',
+  'crystal_system': 'Cubic',
+  'category': 'Metal / Element',
+  'reference_code': 'ICDD 04-0784',
+  'peaks': [[2.36, 100.0, '(111)'], [2.04, 52.0, '(200)'], [1.44, 32.0, '(220)'], [1.23, 36.0, '(311)'], [1.18, 12.0, '(222)']]},
+ {'phase_id': 'Pt_FCC',
+  'phase_name': 'Pt (Metalik Platin, FCC)',
+  'formula': 'Pt',
+  'crystal_system': 'Cubic',
+  'category': 'Metal / Element',
+  'reference_code': 'ICDD 04-0802',
+  'peaks': [[2.27, 100.0, '(111)'], [1.96, 53.0, '(200)'], [1.39, 31.0, '(220)'], [1.18, 33.0, '(311)'], [1.13, 12.0, '(222)']]},
+ {'phase_id': 'Pd_FCC',
+  'phase_name': 'Pd (Metalik Paladyum, FCC)',
+  'formula': 'Pd',
+  'crystal_system': 'Cubic',
+  'category': 'Metal / Element',
+  'reference_code': 'ICDD 46-1043',
+  'peaks': [[2.25, 100.0, '(111)'], [1.95, 60.0, '(200)'], [1.38, 42.0, '(220)'], [1.17, 55.0, '(311)'], [1.12, 15.0, '(222)']]},
+ {'phase_id': 'LaAlO3_perovskite',
+  'phase_name': 'LaAlO₃ (Lantan Alüminat Perovskit)',
+  'formula': 'LaAlO3',
+  'crystal_system': 'Trigonal',
+  'category': 'Oksit',
+  'reference_code': 'ICDD 31-0022',
+  'peaks': [[3.79, 55.0, '(012)'], [2.68, 100.0, '(110)'], [2.19, 38.0, '(202)'], [1.90, 42.0, '(024)'], [1.70, 22.0, '(122)'], [1.55, 36.0, '(300)']]}]
 
 # Common minerals priority keywords (sourced from COD/AMCSD open catalog)
 _PRIORITY_MINERALS: tuple[str, ...] = (
@@ -938,7 +1197,7 @@ def _format_formula_subscripts(raw_formula: str) -> str:
 
 def build_expanded_xrd_library(
     cod_json_path: Path | None = None,
-    target_total_phases: int = 450,
+    target_total_phases: int = 1500,
 ) -> list[dict[str, Any]]:
     """Combine verified core + standard lab phases + curated COD/AMCSD mineral phases."""
     core_phases = list(XRD_BUILTIN_PHASES) + list(EXTRA_STANDARD_PHASES)
@@ -1045,7 +1304,7 @@ def build_expanded_xrd_library(
 def export_xrd_reference_json(
     models_dir: Path | None = None,
     cod_json_path: Path | None = None,
-    target_total_phases: int = 450,
+    target_total_phases: int = 1500,
     force: bool = False,
 ) -> Path:
     """Write lightweight compact XRD reference peak database to ``models/xrd_peaks_ref.json``."""
@@ -1192,45 +1451,89 @@ def match_xrd_phases(
     d_max_bound = float(_two_theta_to_d(max(0.6, tt_min - 0.5), wavelength_angstrom) or 100.0)
     d_min_bound = float(_two_theta_to_d(min(174.0, tt_max + 0.5), wavelength_angstrom) or 0.5)
 
-    results: list[dict[str, Any]] = []
-    for phase in phases:
-        d_arr: np.ndarray = phase["d_arr"]
-        i_arr: np.ndarray = phase["i_arr"]
-        hkl_list: list[str] = phase["hkl_list"]
+    # Pre-packed vectorized matrix search across all 1,500 phases simultaneously (< 10 ms)
+    n_ph = len(phases)
+    max_k = max(len(ph["d_arr"]) for ph in phases)
+    d_mat = np.full((n_ph, max_k), -1.0, dtype=np.float64)
+    i_mat = np.zeros((n_ph, max_k), dtype=np.float64)
+    for row_i, ph in enumerate(phases):
+        m_len = len(ph["d_arr"])
+        d_mat[row_i, :m_len] = ph["d_arr"]
+        i_mat[row_i, :m_len] = ph["i_arr"]
 
-        in_win_mask = (d_arr >= d_min_bound) & (d_arr <= d_max_bound)
-        n_in_win = int(np.sum(in_win_mask))
-        if n_in_win < 2:
+    in_win_mat = (d_mat >= d_min_bound) & (d_mat <= d_max_bound)
+    n_in_win_arr = np.sum(in_win_mat, axis=1)
+    # Compact in-window peaks leftwards so columns 0..2 are always the top-3 major peaks
+    # (already sorted descending per phase)
+    cand_indices = np.flatnonzero(n_in_win_arr >= 2)
+    if len(cand_indices) == 0:
+        return []
+
+    n_cand = len(cand_indices)
+    d_sub = d_mat[cand_indices]
+    i_sub = i_mat[cand_indices]
+    mask_sub = in_win_mat[cand_indices]
+
+    # Single vectorized searchsorted over all (n_cand * max_k) reference peaks
+    pos_flat = np.searchsorted(obs_d_sorted, d_sub.ravel())
+    left_idx = np.clip(pos_flat - 1, 0, len(obs_d_sorted) - 1)
+    right_idx = np.clip(pos_flat, 0, len(obs_d_sorted) - 1)
+    d_flat = d_sub.ravel()
+    dl = np.abs(obs_d_sorted[left_idx] - d_flat)
+    dr = np.abs(obs_d_sorted[right_idx] - d_flat)
+    use_right = dr < dl
+    best_diffs_mat = np.where(use_right, dr, dl).reshape(n_cand, max_k)
+    best_obs_idx_mat = np.where(use_right, right_idx, left_idx).reshape(n_cand, max_k)
+    best_obs_mat = np.where(use_right, obs_rel_sorted[right_idx], obs_rel_sorted[left_idx]).reshape(n_cand, max_k)
+    hit_mat = mask_sub & (best_diffs_mat <= d_tol)
+
+    n_hits_arr = np.sum(hit_mat, axis=1)
+    valid_hit_rows = np.flatnonzero(n_hits_arr > 0)
+    if len(valid_hit_rows) == 0:
+        return []
+
+    # Score candidate rows with hits (one-to-one obs deduplication prevents dense minerals
+    # from inflating hits by double-matching the same observed peak).
+    denom_prox = max(d_tol * 1.15, 1e-6)
+    prox_all = np.maximum(0.0, 1.0 - (best_diffs_mat / denom_prox))
+    results: list[dict[str, Any]] = []
+    for local_r in valid_hit_rows.tolist():
+        p_idx = int(cand_indices[local_r])
+        m_row = mask_sub[local_r]
+        d_win = d_sub[local_r][m_row]
+        i_win = i_sub[local_r][m_row]
+        n_in_win = len(d_win)
+        best_diffs = best_diffs_mat[local_r][m_row]
+        best_obs_i = best_obs_mat[local_r][m_row]
+        best_obs_pos = best_obs_idx_mat[local_r][m_row]
+        raw_hit_mask = hit_mat[local_r][m_row]
+        if not np.any(raw_hit_mask):
             continue
 
-        d_win = d_arr[in_win_mask]
-        i_win = i_arr[in_win_mask]
+        # Enforce 1-to-1 observed peak matching: keep closest ref peak per observed peak
+        hit_mask = np.zeros(n_in_win, dtype=bool)
+        obs_best_ref: dict[int, tuple[float, int]] = {}
+        for r_pos in np.flatnonzero(raw_hit_mask).tolist():
+            o_id = int(best_obs_pos[r_pos])
+            diff_val = float(best_diffs[r_pos])
+            prev = obs_best_ref.get(o_id)
+            if prev is None or diff_val < prev[0]:
+                obs_best_ref[o_id] = (diff_val, r_pos)
+        for _d, chosen_r in obs_best_ref.values():
+            hit_mask[chosen_r] = True
 
-        # Vectorized nearest-neighbor search in sorted obs_d (O(M log N))
-        pos = np.searchsorted(obs_d_sorted, d_win)
-        left_idx = np.clip(pos - 1, 0, len(obs_d_sorted) - 1)
-        right_idx = np.clip(pos, 0, len(obs_d_sorted) - 1)
-        dl = np.abs(obs_d_sorted[left_idx] - d_win)
-        dr = np.abs(obs_d_sorted[right_idx] - d_win)
-        use_right = dr < dl
-        best_diffs = np.where(use_right, dr, dl)
-        best_obs_i = np.where(use_right, obs_rel_sorted[right_idx], obs_rel_sorted[left_idx])
-
-        hit_mask = best_diffs <= d_tol
         n_hits = int(np.sum(hit_mask))
         if n_hits == 0:
             continue
 
-        # i_win is already sorted descending; first 3 peaks in window are the top-3 major lines
         n_major_window = min(3, n_in_win)
         major_hits = int(np.sum(hit_mask[:n_major_window]))
         if major_hits == 0:
             continue
 
-        # Weight top-3 major peaks 2.5x so minor peak coincidences cannot hijack top rank
         pos_weights = np.sqrt(np.maximum(i_win, 1.0)) * np.where(np.arange(n_in_win) < 3, 2.5, 1.0)
         total_weight = float(np.sum(pos_weights))
-        prox = np.maximum(0.0, 1.0 - (best_diffs / max(d_tol * 1.25, 1e-6)))
+        prox = prox_all[local_r][m_row]
         matched_weight = float(np.sum(pos_weights[hit_mask] * prox[hit_mask]))
 
         weighted_recall = matched_weight / max(total_weight, 1e-9)
@@ -1242,15 +1545,9 @@ def match_xrd_phases(
         denom = float(np.linalg.norm(obs_v) * np.linalg.norm(ref_v))
         int_cos = float(np.dot(obs_v, ref_v) / denom) if denom > 1e-12 else 0.0
 
-        # Penalize exotic 2-3 peak phases that coincidentally overlap weak noise ripples
-        # without explaining strong observed reflections.
         max_obs_matched = float(np.max(best_obs_i[hit_mask])) / 100.0
         major_hit_mask = hit_mask[:n_major_window]
-        mean_obs_at_major = (
-            float(np.mean(best_obs_i[:n_major_window][major_hit_mask])) / 100.0
-            if np.any(major_hit_mask)
-            else 0.0
-        )
+        mean_obs_at_major = float(np.mean(best_obs_i[:n_major_window][major_hit_mask])) / 100.0
         raw_score = (
             0.38 * weighted_recall
             + 0.22 * major_coverage
@@ -1261,13 +1558,15 @@ def match_xrd_phases(
         obs_strength_gate = 0.35 + 0.65 * min(1.0, max_obs_matched / 0.25)
         peak_count_gate = 0.80 + 0.20 * min(1.0, n_hits / 4.0)
         score = float(min(1.0, raw_score * obs_strength_gate * peak_count_gate))
-        mean_err = float(np.mean(best_diffs[hit_mask]))
         if score < 0.24:
             continue
 
-        ref_major_count = int(np.sum(i_win >= 20.0))
-        ref_major_count = max(ref_major_count, min(3, n_in_win))
-
+        mean_err = float(np.mean(best_diffs[hit_mask]))
+        ref_major_count = max(int(np.sum(i_win >= 20.0)), min(3, n_in_win))
+        phase = phases[p_idx]
+        hkl_list: list[str] = phase["hkl_list"]
+        # Map m_row back to phase's own hkl_list length
+        m_len = len(hkl_list)
         results.append(
             {
                 "phase_id": phase["phase_id"],
@@ -1284,7 +1583,7 @@ def match_xrd_phases(
                 "mean_abs_delta_d_a": round(mean_err, 4),
                 "_d_win": d_win,
                 "_i_win": i_win,
-                "_hkl_win": [hkl_list[idx] for idx in np.flatnonzero(in_win_mask)],
+                "_hkl_win": [hkl_list[idx] for idx in np.flatnonzero(m_row[:m_len])],
             }
         )
 

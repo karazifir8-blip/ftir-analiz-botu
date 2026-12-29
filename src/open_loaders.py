@@ -461,9 +461,21 @@ def load_flopp_dataset(flopp_dir: Path) -> list[OpenSpectrumRecord]:
                 wn = wn[order]
                 vals = vals[order]
 
+            # Trim leading/trailing MCT detector zero-padded dead-zone pixels (e.g. 399-675 cm^-1)
+            active_idx = np.flatnonzero(vals > 0.1)
+            if len(active_idx) < 100:
+                continue
+            wn = wn[int(active_idx[0]) : int(active_idx[-1]) + 1]
+            vals = vals[int(active_idx[0]) : int(active_idx[-1]) + 1]
+
             stem = Path(member).stem
             mat_head = re.split(r"[._]", stem)[0].strip()
-            mat_label = re.sub(r"\s+\d+$", "", mat_head).strip() or stem
+            mat_family = re.sub(r"\s+\d+$", "", mat_head).strip() or stem
+            sub_desc = ""
+            parts_dot = stem.split(".", 1)
+            if len(parts_dot) == 2 and parts_dot[1].strip():
+                sub_desc = re.sub(r"\s+", " ", parts_dot[1].strip())
+            display_label = f"{mat_family} ({sub_desc})" if sub_desc else mat_family
             sub_lib = "FLOPP-e" if "FLOPP-e" in member else "FLOPP"
             slug = re.sub(r"[^A-Za-z0-9]+", "_", stem).strip("_")[:48]
 
@@ -471,16 +483,16 @@ def load_flopp_dataset(flopp_dir: Path) -> list[OpenSpectrumRecord]:
                 OpenSpectrumRecord(
                     record_id=f"flopp__{sub_lib.lower()}__{slug}",
                     sample_id=f"{sub_lib}_{slug}",
-                    label=mat_label,
+                    label=display_label,
                     technique="ATR-FTIR / uFTIR",
                     instrument="Thermo Nicolet iN10",
                     source="FLOPP",
                     wavenumbers=wn,
                     intensities=vals,
                     y_unit="% Transmittance",
-                    chemical_info=stem,
+                    chemical_info=mat_family,
                     supplier_or_locality=sub_lib,
-                    description=f"FLOPP polymer particle spectrum ({stem})",
+                    description=f"FLOPP_FAMILY={mat_family}|FLOPP polymer particle spectrum ({stem})",
                     file_path=f"{zips[0].name}::{member}",
                 )
             )
@@ -490,8 +502,10 @@ def load_flopp_dataset(flopp_dir: Path) -> list[OpenSpectrumRecord]:
 def load_openspecy_dataset(openspecy_dir: Path) -> list[OpenSpectrumRecord]:
     """Load Open Specy / Primpke FTIR spectra (``spread_os.csv`` + ``Metadata_raw.csv``).
 
-    Explicitly filters ``SpectrumType == 'FTIR'``, primary scan ``Itteration == 0``,
-    ``ATR`` or ``Transmission`` collection mode, and non-blank ``SpectrumIdentity``.
+    v6 smart recovery: includes ``ATR``, ``Transmission``, and valid non-saturated
+    ``Reflectance`` FTIR scans across primary & first-replicate iterations (``<= 1``),
+    relying on downstream harmonization cosine deduplication (``> 0.995``) to keep
+    genuinely distinct commercial polymer, rubber, coating, and natural-fiber variants.
     """
     spread_path = openspecy_dir / "spread_os.csv"
     meta_path = openspecy_dir / "Metadata_raw.csv"
@@ -502,12 +516,22 @@ def load_openspecy_dataset(openspecy_dir: Path) -> list[OpenSpectrumRecord]:
     if "SpectrumType" in meta.columns:
         meta = meta[meta["SpectrumType"].astype(str).str.upper() == "FTIR"]
     if "SpectralCollectionMode" in meta.columns:
-        meta = meta[meta["SpectralCollectionMode"].isin(["ATR", "Transmission"])]
+        meta = meta[meta["SpectralCollectionMode"].isin(["ATR", "Transmission", "Reflectance"])]
     if "Itteration" in meta.columns:
-        meta = meta[meta["Itteration"] == 0]
+        meta = meta[meta["Itteration"].isin([0, 1])]
 
     meta = meta[meta["SpectrumIdentity"].notna()].copy()
-    bad_names = {"nan", "blank", "empty", "none", "unknown", "umweltprobe"}
+    bad_names = {
+        "nan",
+        "blank",
+        "empty",
+        "none",
+        "unknown",
+        "umweltprobe",
+        "other plastic",
+        "no match",
+        "mixture",
+    }
     meta = meta[~meta["SpectrumIdentity"].astype(str).str.strip().str.lower().isin(bad_names)]
     meta = meta.drop_duplicates(subset=["SpectrumID"])
 
@@ -529,10 +553,15 @@ def load_openspecy_dataset(openspecy_dir: Path) -> list[OpenSpectrumRecord]:
         if np.isnan(vals).any() or np.isinf(vals).any() or float(np.ptp(vals)) < 1e-4:
             continue
         row = meta_by_id.loc[sid]
+        mode = str(row.get("SpectralCollectionMode", "FTIR")).strip()
+        # Exclude clipped/saturated pseudo-absorbance reflectance scans (capped at 6.0)
+        if mode == "Reflectance" and float(np.max(vals)) >= 5.98:
+            continue
         identity = str(row["SpectrumIdentity"]).strip()
         nat_syn = "" if pd.isna(row.get("Natural /Synthetic")) else str(row.get("Natural /Synthetic")).strip()
         plastic_other = "" if pd.isna(row.get("Plastic/other")) else str(row.get("Plastic/other")).strip()
-        mode = str(row.get("SpectralCollectionMode", "FTIR")).strip()
+        brand = "" if pd.isna(row.get("Brand")) else str(row.get("Brand")).strip()
+        src_note = "" if pd.isna(row.get("Source")) else str(row.get("Source")).strip()
 
         records.append(
             OpenSpectrumRecord(
@@ -545,13 +574,89 @@ def load_openspecy_dataset(openspecy_dir: Path) -> list[OpenSpectrumRecord]:
                 wavenumbers=wn,
                 intensities=vals,
                 y_unit="Absorbance",
-                chemical_info=nat_syn or plastic_other or identity,
-                supplier_or_locality=str(row.get("Source", "") or "Open Specy"),
+                chemical_info=" | ".join(p for p in (nat_syn, plastic_other, brand) if p) or identity,
+                supplier_or_locality=src_note or "Open Specy",
                 description=f"{nat_syn} | {plastic_other}".strip(" |"),
                 file_path=str(spread_path),
             )
         )
 
+    return records
+
+
+def load_fastex_kcl_dataset(fastex_dir: Path) -> list[OpenSpectrumRecord]:
+    """Load FasTEX-KCL textile/fiber ATR-FTIR exported CSV spectra."""
+    if not fastex_dir.exists():
+        return []
+    csv_files = sorted(fastex_dir.rglob("*.csv"))
+    if not csv_files:
+        return []
+
+    records: list[OpenSpectrumRecord] = []
+    for path in csv_files:
+        raw_text = path.read_text(encoding="utf-8", errors="replace")
+        xs: list[float] = []
+        ys: list[float] = []
+        y_unit_hint = ""
+        for line in raw_text.splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            low = s.lower()
+            if "transmittance" in low or "%t" in low:
+                y_unit_hint = "% Transmittance"
+                continue
+            if "absorbance" in low:
+                y_unit_hint = "Absorbance"
+                continue
+            parts = [p.strip() for p in re.split(r"[,\t;]+", s) if p.strip()]
+            if len(parts) >= 2:
+                try:
+                    x_val = float(parts[0])
+                    y_val = float(parts[1])
+                    if np.isfinite(x_val) and np.isfinite(y_val):
+                        xs.append(x_val)
+                        ys.append(y_val)
+                except ValueError:
+                    continue
+        if len(xs) < 100:
+            continue
+
+        wn = np.asarray(xs, dtype=np.float64)
+        vals = np.asarray(ys, dtype=np.float64)
+        if wn[0] > wn[-1]:
+            order = np.argsort(wn)
+            wn = wn[order]
+            vals = vals[order]
+
+        if not y_unit_hint:
+            y_unit_hint = "% Transmittance" if float(np.percentile(vals, 90)) > 5.0 else "Absorbance"
+
+        stem = path.stem
+        # Derive clean fiber type name from FasTEX filenames (e.g. "Cotton_1_raw" / "Polyester 2")
+        fiber_tok = re.split(r"[_\-\s]+", stem.strip())[0].strip()
+        fiber_tok = re.sub(r"\d+$", "", fiber_tok).strip()
+        clean_label = stem.replace("_", " ").strip()
+        family_name = fiber_tok.title() if len(fiber_tok) >= 3 else clean_label
+        slug = re.sub(r"[^A-Za-z0-9]+", "_", stem).strip("_")[:56]
+
+        records.append(
+            OpenSpectrumRecord(
+                record_id=f"fastex_kcl__{slug}",
+                sample_id=f"FASTEX_{slug}",
+                label=clean_label,
+                technique="ATR-FTIR",
+                instrument="FasTEX-KCL Textile Library",
+                source="FASTEX_KCL",
+                wavenumbers=wn,
+                intensities=vals,
+                y_unit=y_unit_hint,
+                chemical_info=family_name,
+                supplier_or_locality="FasTEX-KCL (GitHub)",
+                description=f"FASTEX_FAMILY={family_name}|Textile fiber ATR-FTIR ({stem})",
+                file_path=str(path),
+            )
+        )
     return records
 
 

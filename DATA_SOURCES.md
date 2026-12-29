@@ -1,49 +1,62 @@
-# Açık Kaynaklı FTIR Veri Setleri ve Loader Taslakları (`DATA_SOURCES.md`)
+# Veri Kaynakları ve Bilimsel Harmonizasyon (v6.0)
 
-Bu doküman, projenin **Aşama 2–6 (Açık Veri Entegrasyonu, Harmonizasyon, Temel Modeller ve Domain Shift Değerlendirmesi)** için kullanılan ve önerilen açık kaynaklı FTIR veri setlerini, lisanslarını ve teknik entegrasyon ayrıntılarını belgelemektedir.
+Bu belge, **Spektroskopi & Analitik Karakterizasyon Platformu (v6.0)** içinde kullanılan tüm açık erişimli FTIR, XRD ve TGA/DSC referans kaynaklarını, lisanslarını, temizlenmiş kayıt sayılarını ve veri sızıntısını önleyen dışlama kurallarını listeler.
 
-> **Önemli Kural (Modalite Ayrımı ve Bilimsel Dürüstlük):**
-> Kullanıcının kendi `Tübitak FTR` ölçümleri **UV-Vis (`190–800 nm`)** olduğu için aşağıdaki açık **FTIR (`cm⁻¹`)** veri setleriyle kesinlikle karıştırılmaz; ayrı modül (`src/ingest.py`, `src/eda.py`) altında tutulur. Gerçek FTIR ölçümleri ileride `data/raw/own_ftir/` klasörüne eklendiğinde bu hatta bağlanabilir.
-
----
-
-## 1. Projede Aktif Olarak Yüklenen Açık FTIR Veri Setleri (`data/raw/open/`)
-
-| # | Veri Seti Adı | Kaynak / DOI | Lisans | Yerel Klasör & Gerçek Dosya Envanteri | Cihaz / Ölçüm Tekniği & Format |
-|---|---|---|---|---|---|
-| 1 | **RRUFF Project — Infrared (FTIR) Mineral Spectral Library** | RRUFF — [rruff.info/zipped_data_files/infrared/RAW.zip](https://rruff.info/zipped_data_files/infrared/RAW.zip) ([Portal](https://rruff.info/zipped_data_files/)) | **Akademik / Ticari Olmayan Araştırma** *(University of Arizona / Arizona Board of Regents; atıf: Lafuente et al., 2015)* | `data/raw/open/RAW/` (**830** `.txt` dosyası, **498** benzersiz mineral, `##IDEAL CHEMISTRY=` ve `##DESCRIPTION=` başlıkları) | Çeşitli mineraloji laboratuvarları (çoğunlukla KBr/toz iletim veya kristal IR; 10 kayıtta ATR belirtilmiş); **823** virgül, **5** tab, **2** boşluk ayırıcılı ASCII `.txt`; ağırlıklı absorbans benzeri ölçek, ancak 122 spektrumda aşağı yönlü/yansıma veya literatür `%T` istisnaları var |
-| 2 | **INFRA-ART FTIR Spectral Data Collection – Reference Materials (v1.0)** | Zenodo — [10.5281/zenodo.21993883](https://doi.org/10.5281/zenodo.21993883) *(Cortea, 2026 — INOE 2000; ana kütüphane makalesi: DOI [10.1201/9781003386872-5](https://doi.org/10.1201/9781003386872-5))* | **Spektral veriler (`.dx`, `.asc`): CC BY-NC 4.0**<br>**Metadata (`metadata.csv`, `metadata_dictionary.csv`): CC0 1.0** | `data/raw/open/INFRA-ART_FTIR_Reference_Materials/INFRA-ART_FTIR_Reference_Materials/` (**1.085** ham `.dx` + **1.085** `.asc` + `metadata.csv`, `LICENSE.txt`, `README.md`) | **PerkinElmer SpectrumTwo + Pike GladiATR (Monolitik Elmas ATR)**; `4000–380 cm⁻¹`, `4 cm⁻¹` çözünürlük, `1 cm⁻¹` veri adımı (`3621` nokta), **128 tarama**, `% Transmittance` (`JCAMP-DX 4.24` AFFN) |
-
-### Aktif Veri Setleri Hakkında Kritik Mühendislik Bulguları
-1. **Ölçüm Fiziği Farkı (RRUFF ↔ INFRA-ART Domain Shift Kaynağı):**
-   - `INFRA-ART` tamamı **Elmas ATR-FTIR** ile ölçülmüştür; evanescent dalga penetrasyon derinliği dalga boyuyla orantılı ($d_p \propto \lambda \propto 1/\tilde{\nu}$) olduğu için düşük dalga sayılarında ($< 1000\text{ cm}^{-1}$) pik şiddeti iletim (transmission) spektrumlarına göre görece güçlenir ve hafif pik kaymaları oluşur.
-   - `RRUFF` ise çoğunlukla toz/kristal iletim veya dağınık yansıma spektrumlarından oluşur; yüksek kırılma indisli opak oksit/sülfür minerallerinde (`Hematite`, `Rutile`, `Pyrite` vb.) belirgin Mie saçılması ve eğimli taban çizgisi görülür.
-2. **Ham Veri Kalite Kapıları (Aşama 3 Harmonizasyonunda Uygulanır):**
-   - `RRUFF` içindeki 3 dosyada (`Cummingtonite__R260010`, `Georgeliuite__R250055`, `Suenoite__R250132`) çok satırlı başlık taşması vardır; parser bu satırları güvenli biçimde atlayıp uyarır.
-   - `RRUFF` içindeki 16 dosya `452–3800 cm⁻¹` penceresinin tamamını kapsamaz (ör. `Povondraite` `2000–15000 cm⁻¹` NIR, `Suenoite` `3000–4000 cm⁻¹` OH bölgesi); uç ekstrapolasyon yapmamak için dışlanır.
-   - `RRUFF` içindeki 8 dosya literatürden sayısallaştırılmış farklı dikey ölçekler (`y_max > 10.0`, ör. `~100 %T` veya `~1200` sayım) taşır; birim kirliliğini önlemek için harmonizasyon raporunda loglanarak hariç tutulur.
-   - `INFRA-ART` ham `.dx` dosyalarındaki `% Transmittance` (`%T`, gözlemlenen aralık `2.71 – 105.77`) değerleri `A = -log10(clip(%T / 100, 1e-4, 1.0))` formülüyle **Absorbans** uzayına dönüştürülür (hazır `.asc` dosyalarındaki Spectrum 10 baz çizgisi düzeltmesi yerine kendi sızıntısız `src/preprocess.py` hattımız kullanılır).
+> **Bilimsel Dürüstlük Kuralı:** Kendi laboratuvar / TÜBİTAK 2209-A ölçümleri (`OWN_TUBITAK_2209A`: `data/raw/own/` UV-Vis ve `data/raw/own_ftir/` ATR-FTIR) eğitim setine ve açık referans kütüphanesine **kesinlikle dahil edilmemiştir**.
 
 ---
 
-## 2. Gelecek Aşamalarda Eklenebilecek Diğer Doğrulanmış Açık FTIR Veri Setleri
+## 1. FTIR Referans Kütüphanesi (`4.935` Seçkin Spektrum · `9` Açık Kaynak)
 
-| # | Veri Seti Adı | Kaynak / DOI | Lisans | Hedef Klasör (`data/raw/open/...`) | Kullanım Amacı |
-|---|---|---|---|---|---|
-| 3 | **FTIR-Plastics (`C4` & `C8`)** | Zenodo — [10.5281/zenodo.10736650](https://doi.org/10.5281/zenodo.10736650) | **CC BY 4.0** | `data/raw/open/ftir_plastics/` | 6.000 plastik spektrumu (`4 cm⁻¹` vs `8 cm⁻¹` çözünürlük domain shift) |
-| 4 | **Archaeological Sediments FTIR Library** | Zenodo — [10.5281/zenodo.14170891](https://doi.org/10.5281/zenodo.14170891) | **CC BY 4.0** | `data/raw/open/archaeological_sediments/` | Thermo Nicolet iS5 **Transmission (iD1)** vs **ATR (iD7)** mod karşılaştırması |
-| 5 | **Open Specy Validation & High-Throughput FTIR** | Zenodo — [10.5281/zenodo.15686092](https://doi.org/10.5281/zenodo.15686092), [10.5281/zenodo.10126851](https://doi.org/10.5281/zenodo.10126851) | **CC BY 4.0** *(alt kütüphaneler değişebilir)* | `data/raw/open/open_specy/` | Çoklu cihaz / laboratuvar kıyaslaması |
-| 6 | **FTIR Spectroscopy of Irradiated 3D-Printed Plastics** | Mendeley Data — [10.17632/jcccyh5zf9.1](https://doi.org/10.17632/jcccyh5zf9.1) | **CC BY 4.0** | `data/raw/open/irradiated_plastics_mendeley/` | Işınlama dozuna bağlı polimer bozunma spektrumları |
+Tüm açık FTIR spektrumları ortak orta-IR ızgarasına (**452–3800 cm⁻¹**, 4 cm⁻¹ adım, **838 özellik**) harmonize edilmiş, `%T → Absorbans` dönüşümü uygulanmış, `CO₂ (2280–2400 cm⁻¹) + ALS Baseline + SNV` ön işlemesinden geçirilmiş, yakın kopyalar (`cos > 0.995`) elenmiş ve her `group_id` için en fazla **25** temsilci spektrum tutulmuştur (`total_nan_count = 0`, `2.997` benzersiz grup).
+
+| Kaynak Kodu | Veri Seti / Kaynak | Bağlantı / DOI | Lisans / Erişim | v6.0 Nihai Kayıt | Baskın Sınıf(lar) |
+| :--- | :--- | :--- | :--- | :---: | :--- |
+| `OPEN_SPECY` | Open Specy / Primpke HIDA FTIR | https://zenodo.org/records/7772572 | Açık Erişim (CC-BY) | **1.202** | `Polymer_Plastic`, `Natural_Herbal_Paint` |
+| `INFRA-ART` | INFRA-ART Spectral Library | https://infraart.inoe.ro/ | Açık Araştırma | **1.052** | `Inorganic`, `Natural_Herbal_Paint` |
+| `SWGDRUG` | SWGDRUG IR Library (v3.1, JCAMP) | https://www.swgdrug.org/ir.htm | Kamu Malı / Açık | **829** | `Organic_Pharma` |
+| `RRUFF` | RRUFF Project IR Minerals | https://rruff.info/ | Açık Akademik | **711** | `Inorganic` |
+| `NIST_IR` | NIST Chemistry WebBook (Yalnızca Yoğun Faz) | https://webbook.nist.gov/chemistry/ | NIST SRD / Açık | **397** | `Organic_Pharma`, `Polymer_Plastic`, `Inorganic` |
+| `MNHN` | MNHN Paris ATR-FTIR (`MIN` + `ORG`) | https://zenodo.org/records/10658337 | Açık Erişim (CC-BY) | **352** | `Inorganic`, `Natural_Herbal_Paint` |
+| `FLOPP` | FLOPP & FLOPP-e Microplastics ATR-FTIR | https://acs.figshare.com/articles/dataset/17070059 | CC-BY 4.0 | **246** | `Polymer_Plastic`, `Natural_Herbal_Paint` |
+| `FASTEX_KCL` | FasTEX-KCL Textile & Fiber ATR-FTIR | https://github.com/reeha-parkar/FasTEX-KCL | Açık Akademik (GitHub) | **127** | `Polymer_Plastic`, `Natural_Herbal_Paint` |
+| `QIB_FOOD` | QIBChemometrics ATR-FTIR Food Library | https://github.com/QIBChemometrics | CC0-1.0 | **19** | `Natural_Herbal_Paint` |
+| **Toplam** | **`open_harmonized_v5_wide.csv`** | — | — | **4.935** | **4 Üst Sınıf** |
+
+### Üst Sınıf Dağılımı (`material_superclass`)
+- `Inorganic`: **1.670**
+- `Polymer_Plastic`: **1.261**
+- `Organic_Pharma`: **1.194**
+- `Natural_Herbal_Paint`: **810**
+
+### Uygulanan Kritik Veri Kalitesi Düzeltmeleri ve Dışlamalar
+- **FLOPP MCT Dedektör Ölü Bölge Düzeltmesi:** Thermo Nicolet iN10 dosyalarında `399–675 cm⁻¹` aralığındaki sıfır dolgulu (`0.0% T`) ölü pikseller Absorbans dönüşümünde yapay `+4.0` uçurum ürettiğinden loader aşamasında baştaki/sondaki `≤ 0.1% T` ölü bölgeler kırpıldı (`34 → 246` benzersiz polimer/yaşlanmış varyant geri kazanıldı).
+- **Open Specy Akıllı Geri Kazanım:** `ATR`, `Transmission` ve doyuma ulaşmamış (`max < 5.98`) `Reflectance` FTIR taramaları (`Itteration ∈ {0, 1}`) dahil edilip `cos > 0.995` kopya temizliği ve grup başına 25 tavanıyla **469 → 1.202** seçkin ticari polimer, kauçuk, kaplama ve doğal lif spektrumu korundu.
+- **NIST Yoğun-Faz Kısıtı:** Yalnızca `solid / liquid / neat / film / KBr / ATR / pellet / crystal / mull` etiketli ve orta-IR (`≤ 675 cm⁻¹` – `≥ 3750 cm⁻¹`) kapsayan kayıtlar alındı; **gaz/buhar fazı spektrumları kesinlikle elendi** (`1.480` aday tarandı, `397` doğrulanmış yoğun-faz kayıt eklendi).
+- **Dışlanan Veri Grupları:**
+  - `OWN_TUBITAK_2209A`: Sızıntıyı ve aşırı uyumu önlemek için eğitim/referans dışı.
+  - `FTIR_PLASTICS` (Zenodo 10736650): Open Specy ve FLOPP içinde zaten temsil edilen 6 temel plastiğin tekrarı olduğundan v4/v5'te çıkarıldı.
+  - `MNHN GEOL` (`Rock_Mixture`, 50 kayıt): Saf olmayan kayaç karışımları olduğundan çıkarıldı.
+  - `Latvian Herbal Medicines` (Zenodo 16892975): `access_right=restricted` nedeniyle otomatik indirme atlandı.
+  - Yakın kopya elemesi (`cos > 0.995`): `OPEN_SPECY` 1.031, `RRUFF` 103, `FLOPP` 75, `FASTEX_KCL` 41, `INFRA-ART` 33, `MNHN` 10, `SWGDRUG` 3, `QIB_FOOD` 1 kayıt elendi.
 
 ---
 
-## 3. Uygulanan Ortak Şema ve Pipeline Modülleri
+## 2. XRD Kristal Faz Referans Kütüphanesi (`1.500` Faz · `479.8 KB`)
 
-`RAW` (RRUFF) ve `INFRA-ART` veri setleri artık taslak olarak değil, doğrudan çalıştırılabilir modüller halinde uygulanmıştır:
-- **Yükleyiciler ([src/open_loaders.py](src/open_loaders.py)):**
-  - `load_rruff_dataset(...)` ve `load_infra_art_dataset(...)` ham dosyaları okuyup istenen ortak uzun şemaya dönüştürür:
-    `(id, sample_id, label, technique, instrument, source, wavenumber, intensity)`
-- **Harmonizasyon ([src/harmonize.py](src/harmonize.py)):**
-  - Birim dönüşümü (`%T → Absorbans`), kapsama filtresi (`452–3800 cm⁻¹`), `4 cm⁻¹` ortak grid enterpolasyonu (`838` öznitelik), kimyasal sınıf eşleştirme (`Carbonate`, `Sulfate`, `Silicate`, `Phosphate`, `Oxide_Hydroxide`) ve sızıntısız grup kimlikleri (`group_id`) üretir.
-- **Modelleme ve Domain Shift ([src/train_eval.py](src/train_eval.py)):**
-  - `StratifiedGroupKFold` ile sızıntısız temel model kıyaslaması (`Dummy`, `PLS-DA`, `LogisticRegression`, `LinearSVC`, `RandomForest`) ve **RRUFF ↔ INFRA-ART** + **Leave-One-Source-Out (LOSO)** domain shift deneylerini çalıştırır.
+`models/xrd_peaks_ref.json` dosyası, hafif vektörize Bragg `d`-aralığı + bağıl şiddet araması için kompakt biçimde paketlenmiştir:
+- **Sentetik Laboratuvar & Çekirdek Standartlar (`95` faz):** Yaygın fotokatalizör, yarı iletken, oksit, sülfür, fosfat, karbonat, perovskit (`LaFeO₃`, `BiFeO₃`, `BaTiO₃`, `SrTiO₃`, `LaAlO₃`), spinel (`CoFe₂O₄`, `NiFe₂O₄`, `ZnFe₂O₄`, `MgAl₂O₄`, `CuFe₂O₄`), katot (`LiFePO₄`, `LiCoO₂`, `LiMn₂O₄`), zeolit (`ZSM-5`, `Zeolite Y`, `Zeolite A`), seramik (`β-SiC`, `α-Si₃N₄`, `AlN`, `h-BN`, `WC`, `TiN`, `TiC`), metal (`α-Fe`, `Al`, `Ni`, `Ag`, `Au`, `Pt`, `Pd`, `Cu`), tuz, polimer ve API standartları (ICDD / literatür d-aralıkları).
+- **COD / AMCSD Açık Mineral Kataloğu (`1.405` faz):** Crystallography Open Database (CC0) tabanlı ortam koşulları toz kırınım verilerinden (`cod_minerals_xrd.json`, yüksek T/P rafinasyonları hariç) en az 4 pikli temsilci mineraller seçilerek toplam **1.500 kristal faza** tamamlandı.
+
+---
+
+## 3. TGA / DSC Termal Referans Tablosu (`113` Madde · `54.2 KB`)
+
+`src/tga_reference.py` modülü, literatür termal geçiş ve bozunma pencerelerini (`T_g`, `T_m`, bozunma basamakları, beklenen kalıntı %) deterministik ön ipucu olarak sunar:
+- Nem, yüzey çözücü ve klasik inorganik hidrat / okzalat / nitrat / asetat / karbonat / hidroksit / fosfat öncülleri (`CaC₂O₄·H₂O`, `CuSO₄·5H₂O`, `Fe(NO₃)₃·9H₂O`, `Zn(CH₃COO)₂·2H₂O`, `Li₂CO₃`, `BaCO₃`, `CaCO₃`, `H₃BO₃` vb.)
+- Emtia ve mühendislik polimerleri (`PE`, `PP`, `PS`, `PVC`, `PET`, `PMMA`, `PA6`, `PA66`, `PC`, `PTFE`, `ABS`, `PU`, `PVDF`, `PEEK`, `PPS`, `PEI`, `PSU`, `POM`, `PBT`, `PEN`, `PI`, `EVA`, `SAN`)
+- Elastomerler ve termoset reçineler (`NR`, `SBR`, `EPDM`, `NBR`, `CR`, `TPU`, `PDMS`, `Epoxy`, `MF`, `PF`, `UF`)
+- Biyopolimerler, doğal lifler ve karbonlu dolgular (`Selüloz`, `Kitosan`, `Aljinat`, `Jelatin`, `Lignin`, `PHB`, `İpek`, `Yün`, `Karbon Siyahı`)
+- Farmasötik etkin maddeler (API) ve yardımcı maddeler (`Parasetamol`, `İbuprofen`, `Aspirin`, `Naproksen`, `Diklofenak-Na`, `Teofilin`, `Metformin HCl`, `Laktoz`, `Mannitol`, `Sorbitol`, `MCC`, `HPMC`, `CMC-Na`, `PVP`, `PEG`, `Glisin`, `D-Glikoz`)
+
+> **Not:** Termal referans eşleşmeleri ısıtma hızı, atmosfer (`N₂` / hava) ve numune saflığına göre değişir; kesin madde tanımlaması yerine keşifsel ön rehber olarak sunulur.

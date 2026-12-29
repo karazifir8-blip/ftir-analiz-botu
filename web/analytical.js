@@ -146,6 +146,7 @@
       subtab: "single",
       files: [],
       sheetSelections: {},
+      selectedSegment: null,
       mode: "single",
       result: null,
       batchResult: null,
@@ -348,6 +349,10 @@
     const st = state[modKey];
     st.files = [];
     st.sheetSelections = {};
+    if (modKey === "tga") {
+      st.selectedSegment = null;
+      el("tga-segment-bar")?.classList.add("hidden");
+    }
     const fi = el(`${pfx}-file-input`);
     if (fi) fi.value = "";
     el(`${pfx}-redirect-notice`)?.classList.add("hidden");
@@ -468,6 +473,9 @@
         : incomingArr.slice(0, st.subtab === "batch" ? maxFiles : 1);
       st.files = sorted;
       el(`${pfx}-redirect-notice`)?.classList.add("hidden");
+    }
+    if (modKey === "tga" && !opts.preserveSegment) {
+      st.selectedSegment = null;
     }
 
     el(`${pfx}-error-banner`)?.classList.add("hidden");
@@ -613,6 +621,9 @@
       fd.append("peak_sensitivity", el("xrd-sensitivity")?.value || "medium");
     } else if (modKey === "tga") {
       fd.append("mode", el("tga-mode")?.value || "tga");
+      if (!isBatch && state.tga.selectedSegment != null) {
+        fd.append("ramp_segment", String(state.tga.selectedSegment));
+      }
     } else if (modKey === "chromatography") {
       fd.append("peak_sensitivity", el("chrom-sensitivity")?.value || "medium");
     }
@@ -1402,8 +1413,31 @@
     } else if (modKey === "tga") {
       el("tga-batch-card")?.classList.add("hidden");
       const sm = data.summary;
+      const segs = Array.isArray(data.segments) ? data.segments : [];
+      const segBar = el("tga-segment-bar");
+      const segSel = el("tga-segment-select");
+      let segPart = "";
+      if (segBar && segSel) {
+        if (segs.length >= 2) {
+          segSel.innerHTML = segs
+            .map(
+              (sg) =>
+                `<option value="${sg.index}">${esc(sg.label)} (${sg.t_start_c} → ${sg.t_end_c} °C, ${sg.n_points} nokta)</option>`
+            )
+            .join("");
+          segSel.value = String(data.active_segment || 1);
+          state.tga.selectedSegment = data.active_segment || 1;
+          segBar.classList.remove("hidden");
+          const activeObj = segs.find((s) => s.index === (data.active_segment || 1));
+          if (activeObj) segPart = ` • Segment: ${activeObj.label}`;
+        } else {
+          segBar.classList.add("hidden");
+          segSel.innerHTML = "";
+        }
+      }
+      const driftPart = fi.drift_note ? ` • ${fi.drift_note}` : "";
       el("tga-meta-summary").textContent =
-        `${fi.filename} • ${fi.n_points} nokta (${fi.temp_range_c[0]}–${fi.temp_range_c[1]} °C)${sheetPart} • Mod: ${data.mode.toUpperCase()}`;
+        `${fi.filename} • ${fi.n_points} nokta (${fi.temp_range_c[0]}–${fi.temp_range_c[1]} °C)${sheetPart}${segPart} • Mod: ${data.mode.toUpperCase()}${driftPart}`;
       if (data.mode === "dsc") {
         el("tga-kpi-1").textContent = `${sm.n_peaks} Olay`;
         el("tga-kpi-1-sub").textContent = "Endo / Ekzotermik Pik";
@@ -1581,6 +1615,7 @@
         .join("");
     } else if (modKey === "tga") {
       el("tga-hints-card")?.classList.add("hidden");
+      el("tga-segment-bar")?.classList.add("hidden");
       el("tga-meta-summary").textContent = `${data.n_series} termogram • Mod: ${data.mode.toUpperCase()}`;
       el("tga-kpi-1").textContent = `${data.n_series} Seri`;
       el("tga-kpi-1-sub").textContent = `${data.mode.toUpperCase()} Çoklu Kıyas`;
@@ -1837,6 +1872,13 @@
     }
 
     if (modKey === "tga") {
+      el("tga-segment-select")?.addEventListener("change", () => {
+        const val = Number(el("tga-segment-select").value);
+        if (Number.isInteger(val) && val >= 1) {
+          state.tga.selectedSegment = val;
+          runModuleAnalysis("tga", true);
+        }
+      });
       el("tga-batch-csv-btn")?.addEventListener("click", () => {
         const b = state.tga.batchResult;
         if (!b?.comparison_table?.length) return;

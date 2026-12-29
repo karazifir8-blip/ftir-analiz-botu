@@ -1141,6 +1141,7 @@ def parse_generic_xy(
     filename: str,
     sheet_name: str | None = None,
     prefer_domain: str | None = None,
+    sort_x: bool = True,
 ) -> ParsedGenericXY:
     """General-purpose XY curve parser for UV-Vis, XRD, TGA/DSC, and HPLC/GC uploads.
 
@@ -1233,7 +1234,7 @@ def parse_generic_xy(
             f"Nokta sayısı çok yüksek ({len(x_clean)}); en fazla {MAX_SPECTRUM_POINTS} nokta desteklenir."
         )
 
-    if x_clean[0] > x_clean[-1] or not np.all(np.diff(x_clean) >= 0):
+    if sort_x and (x_clean[0] > x_clean[-1] or not np.all(np.diff(x_clean) >= 0)):
         order = np.argsort(x_clean, kind="mergesort")
         x_clean = x_clean[order]
         y_clean = y_clean[order]

@@ -447,19 +447,139 @@ def analyze_xrd_bytes(
     }
 
 
+def _detect_thermal_segments(
+    t_raw: np.ndarray,
+    min_points: int = 20,
+    min_span_c: float = 10.0,
+) -> list[dict[str, Any]]:
+    """Detect monotonic heating/cooling ramps from time-ordered thermal temperature axis."""
+    n = len(t_raw)
+    if n < min_points * 2:
+        dir_key = "heating" if float(t_raw[-1] - t_raw[0]) >= 0 else "cooling"
+        return [
+            {
+                "index": 1,
+                "label": "1. Isıtma" if dir_key == "heating" else "1. Soğutma",
+                "direction": dir_key,
+                "start_idx": 0,
+                "end_idx": n,
+                "t_start_c": round(float(t_raw[0]), 1),
+                "t_end_c": round(float(t_raw[-1]), 1),
+                "n_points": int(n),
+            }
+        ]
+
+    # Smooth small thermocouple jitter before detecting reversal turning points
+    win = max(5, min(21, (n // 40) | 1))
+    if win % 2 == 0:
+        win += 1
+    if n > win + 2:
+        kernel = np.ones(win, dtype=np.float64) / float(win)
+        pad = win // 2
+        t_pad = np.pad(t_raw, (pad, pad), mode="edge")
+        t_sm = np.convolve(t_pad, kernel, mode="valid")
+    else:
+        t_sm = t_raw
+
+    dt = np.diff(t_sm)
+    span_total = max(float(np.ptp(t_raw)), 1.0)
+    eps = max(1e-4, span_total * 1e-4)
+    signs = np.zeros(len(dt), dtype=np.int8)
+    signs[dt > eps] = 1
+    signs[dt < -eps] = -1
+
+    # Forward-fill plateaus / isothermal holds with previous active direction
+    cur_sign = int(signs[signs != 0][0]) if np.any(signs != 0) else 1
+    raw_runs: list[tuple[int, int, int]] = []
+    run_start = 0
+    for i, s in enumerate(signs):
+        if s == 0:
+            continue
+        if s != cur_sign:
+            raw_runs.append((run_start, i + 1, cur_sign))
+            run_start = i + 1
+            cur_sign = int(s)
+    raw_runs.append((run_start, n, cur_sign))
+
+    # Keep genuine heating/cooling ramps (>= min_points and >= min_span_c)
+    valid_runs: list[tuple[int, int, int]] = []
+    for s_idx, e_idx, sgn in raw_runs:
+        if (e_idx - s_idx) < min_points:
+            continue
+        t_span = abs(float(t_raw[e_idx - 1] - t_raw[s_idx]))
+        if t_span < min_span_c:
+            continue
+        # Merge consecutive kept runs that share the same direction (e.g. brief isothermal hold)
+        if valid_runs and valid_runs[-1][2] == sgn:
+            prev_s, _, _ = valid_runs[-1]
+            valid_runs[-1] = (prev_s, e_idx, sgn)
+        else:
+            valid_runs.append((s_idx, e_idx, sgn))
+
+    if len(valid_runs) <= 1:
+        s_idx, e_idx, sgn = (valid_runs[0] if valid_runs else (0, n, 1 if float(t_raw[-1] - t_raw[0]) >= 0 else -1))
+        dir_key = "heating" if sgn > 0 else "cooling"
+        return [
+            {
+                "index": 1,
+                "label": "1. Isıtma" if dir_key == "heating" else "1. Soğutma",
+                "direction": dir_key,
+                "start_idx": int(s_idx),
+                "end_idx": int(e_idx),
+                "t_start_c": round(float(t_raw[s_idx]), 1),
+                "t_end_c": round(float(t_raw[e_idx - 1]), 1),
+                "n_points": int(e_idx - s_idx),
+            }
+        ]
+
+    n_heat = 0
+    n_cool = 0
+    segments: list[dict[str, Any]] = []
+    for seg_i, (s_idx, e_idx, sgn) in enumerate(valid_runs, start=1):
+        if sgn > 0:
+            n_heat += 1
+            dir_key = "heating"
+            label = f"{n_heat}. Isıtma"
+        else:
+            n_cool += 1
+            dir_key = "cooling"
+            label = f"{n_cool}. Soğutma"
+        segments.append(
+            {
+                "index": seg_i,
+                "label": label,
+                "direction": dir_key,
+                "start_idx": int(s_idx),
+                "end_idx": int(e_idx),
+                "t_start_c": round(float(t_raw[s_idx]), 1),
+                "t_end_c": round(float(t_raw[e_idx - 1]), 1),
+                "n_points": int(e_idx - s_idx),
+            }
+        )
+    return segments
+
+
 def analyze_tga_bytes(
     file_bytes: bytes,
     filename: str,
     sheet_name: str | None = None,
     mode: str = "tga",
     max_pts: int = 2500,
+    ramp_segment: int | None = None,
 ) -> dict[str, Any]:
-    """Analyze TGA (with DTG steps) or DSC (endo/exo thermal events)."""
+    """Analyze TGA (with DTG steps) or DSC (endo/exo thermal events) with cycle segmentation."""
     mode_key = (mode or "tga").strip().lower()
     if mode_key not in {"tga", "dsc"}:
         raise ValueError("Geçersiz termal analiz modu; 'tga' veya 'dsc' olmalıdır.")
 
-    parsed = parse_generic_xy(file_bytes, filename, sheet_name=sheet_name, prefer_domain=mode_key)
+    # Preserve original measurement order so multi-cycle heating/cooling ramps can be detected
+    parsed = parse_generic_xy(
+        file_bytes,
+        filename,
+        sheet_name=sheet_name,
+        prefer_domain=mode_key,
+        sort_x=False,
+    )
     t_raw = parsed.x.copy()
     y_raw = parsed.y.copy()
 
@@ -469,19 +589,10 @@ def analyze_tga_bytes(
         "KELVIN" in x_unit_hdr
         or "(K)" in x_unit_hdr
         or x_unit_hdr.endswith(" K")
-        or (float(t_raw[-1]) > 1600.0 and float(t_raw[0]) >= 200.0)
+        or (float(np.max(t_raw)) > 1600.0 and float(np.min(t_raw)) >= 200.0)
     ):
         t_raw = t_raw - 273.15
         kelvin_converted = True
-
-    t_min, t_max = float(t_raw[0]), float(t_raw[-1])
-    if t_min < -100.0 or t_max > 1600.0 or (t_max - t_min) < 10.0:
-        raise SpectrumParseError(
-            f"Sıcaklık ekseni geçerli termal analiz aralığı (-100..1600 °C) dışında: "
-            f"{t_min:.1f}–{t_max:.1f} °C."
-        )
-
-    temp, y_u, dt = _to_uniform_grid(t_raw, y_raw, min_pts=60, max_pts=max_pts)
 
     if mode_key == "tga":
         # Strip leading dummy initialization rows (e.g. TA Instruments Q500 T=1°C, m=0 mg)
@@ -493,9 +604,53 @@ def analyze_tga_bytes(
             if first_valid > 0:
                 t_raw = t_raw[first_valid:]
                 y_raw = y_raw[first_valid:]
-                t_min, t_max = float(t_raw[0]), float(t_raw[-1])
-                temp, y_u, dt = _to_uniform_grid(t_raw, y_raw, min_pts=60, max_pts=max_pts)
 
+    segments_full = _detect_thermal_segments(t_raw)
+    if ramp_segment is not None:
+        seg_idx = int(ramp_segment)
+        if not (1 <= seg_idx <= len(segments_full)):
+            raise ValueError(
+                f"Geçersiz termal segment ({seg_idx}); 1 ile {len(segments_full)} arasında olmalıdır."
+            )
+    else:
+        # Default to first heating ramp (or segment 1 if cooling-only)
+        first_heat = next((s["index"] for s in segments_full if s["direction"] == "heating"), 1)
+        seg_idx = first_heat
+
+    chosen_seg = segments_full[seg_idx - 1]
+    t_seg = t_raw[chosen_seg["start_idx"] : chosen_seg["end_idx"]]
+    y_seg = y_raw[chosen_seg["start_idx"] : chosen_seg["end_idx"]]
+
+    # Sort selected single segment ascending by temperature and deduplicate equal temperatures
+    order = np.argsort(t_seg, kind="mergesort")
+    t_seg = t_seg[order]
+    y_seg = y_seg[order]
+    uniq_mask = np.concatenate(([True], np.diff(t_seg) > 1e-9))
+    t_raw = t_seg[uniq_mask]
+    y_raw = y_seg[uniq_mask]
+
+    segments_meta = [
+        {
+            "index": s["index"],
+            "label": s["label"],
+            "direction": s["direction"],
+            "t_start_c": s["t_start_c"],
+            "t_end_c": s["t_end_c"],
+            "n_points": s["n_points"],
+        }
+        for s in segments_full
+    ]
+
+    t_min, t_max = float(t_raw[0]), float(t_raw[-1])
+    if t_min < -100.0 or t_max > 1600.0 or (t_max - t_min) < 10.0:
+        raise SpectrumParseError(
+            f"Sıcaklık ekseni geçerli termal analiz aralığı (-100..1600 °C) dışında: "
+            f"{t_min:.1f}–{t_max:.1f} °C."
+        )
+
+    temp, y_u, dt = _to_uniform_grid(t_raw, y_raw, min_pts=60, max_pts=max_pts)
+
+    if mode_key == "tga":
         y0 = float(y_u[0])
         converted_pct = False
         if (y0 > 110.0 or y0 < 80.0) and abs(y0) > 1e-6:
@@ -545,8 +700,16 @@ def analyze_tga_bytes(
                 }
             )
 
-        total_loss = round(max(0.0, float(mass_pct[0] - mass_pct[-1])), 2)
-        residue = round(float(mass_pct[-1]), 2)
+        raw_loss = float(mass_pct[0] - mass_pct[-1])
+        raw_res = float(mass_pct[-1])
+        total_loss = round(float(np.clip(raw_loss, 0.0, 100.0)), 2)
+        residue = round(float(np.clip(raw_res, 0.0, 100.0)), 2)
+        drift_note = None
+        if raw_loss < -0.05 or raw_loss > 100.05 or raw_res < -0.05 or raw_res > 100.05:
+            drift_note = (
+                "Kaldırma kuvveti (buoyancy) veya taban çizgisi kayması nedeniyle ham kütle "
+                f"değerleri (kayıp: %{raw_loss:.2f}, kalıntı: %{raw_res:.2f}) fiziksel [0–100%] sınırına kırpıldı."
+            )
         max_dtg_pk = max(steps, key=lambda s: abs(s["dtg_peak_pct_per_c"]), default=None)
         thermal_hints = match_thermal_hints(
             mode="tga",
@@ -556,19 +719,25 @@ def analyze_tga_bytes(
             top_k=5,
         )
 
+        file_info_tga: dict[str, Any] = {
+            "filename": parsed.filename,
+            "format": parsed.file_format,
+            "sheet_name": parsed.sheet_name,
+            "n_points": int(len(t_raw)),
+            "temp_range_c": [round(t_min, 1), round(t_max, 1)],
+            "kelvin_converted": kelvin_converted,
+            "converted_to_pct": converted_pct,
+            "selected_columns": parsed.metadata.get("SELECTED_COLUMNS"),
+        }
+        if drift_note:
+            file_info_tga["drift_note"] = drift_note
+
         return {
             "analysis_type": "tga",
             "mode": "tga",
-            "file_info": {
-                "filename": parsed.filename,
-                "format": parsed.file_format,
-                "sheet_name": parsed.sheet_name,
-                "n_points": parsed.n_points,
-                "temp_range_c": [round(t_min, 1), round(t_max, 1)],
-                "kelvin_converted": kelvin_converted,
-                "converted_to_pct": converted_pct,
-                "selected_columns": parsed.metadata.get("SELECTED_COLUMNS"),
-            },
+            "segments": segments_meta,
+            "active_segment": seg_idx,
+            "file_info": file_info_tga,
             "spectrum": {
                 "temperature_c": np.round(temp, 2).tolist(),
                 "mass_pct": np.round(mass_pct, 3).tolist(),
@@ -626,11 +795,13 @@ def analyze_tga_bytes(
     return {
         "analysis_type": "tga",
         "mode": "dsc",
+        "segments": segments_meta,
+        "active_segment": seg_idx,
         "file_info": {
             "filename": parsed.filename,
             "format": parsed.file_format,
             "sheet_name": parsed.sheet_name,
-            "n_points": parsed.n_points,
+            "n_points": int(len(t_raw)),
             "temp_range_c": [round(t_min, 1), round(t_max, 1)],
             "kelvin_converted": kelvin_converted,
             "converted_to_pct": False,

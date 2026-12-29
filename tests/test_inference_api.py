@@ -39,21 +39,22 @@ def test_health_endpoint() -> None:
     assert data["status"] == "ok"
     assert data["max_upload_mb"] == 5
     assert data["ai_rate_limit_per_min"] == 15
-    assert data["n_reference_spectra"] == 3628
-    assert data["n_inorganic_5class_spectra"] == 1252
+    assert data["n_reference_spectra"] == 4935
+    assert data["n_inorganic_5class_spectra"] == 1310
     assert set(data["superclass_classes"]) == {
         "Inorganic",
         "Natural_Herbal_Paint",
         "Organic_Pharma",
         "Polymer_Plastic",
     }
-    assert data["source_counts"]["INFRA-ART"] == 1037
-    assert data["source_counts"]["SWGDRUG"] == 827
-    assert data["source_counts"]["RRUFF"] == 661
-    assert data["source_counts"]["OPEN_SPECY"] == 469
-    assert data["source_counts"]["MNHN"] == 347
-    assert data["source_counts"]["NIST_IR"] == 234
-    assert data["source_counts"]["FLOPP"] == 34
+    assert data["source_counts"]["OPEN_SPECY"] == 1202
+    assert data["source_counts"]["INFRA-ART"] == 1052
+    assert data["source_counts"]["SWGDRUG"] == 829
+    assert data["source_counts"]["RRUFF"] == 711
+    assert data["source_counts"]["NIST_IR"] == 397
+    assert data["source_counts"]["MNHN"] == 352
+    assert data["source_counts"]["FLOPP"] == 246
+    assert data["source_counts"]["FASTEX_KCL"] == 127
     assert data["source_counts"]["QIB_FOOD"] == 19
     assert "FTIR_PLASTICS" not in data["source_counts"]
     assert data["own_ftir_excluded_from_training"] is True

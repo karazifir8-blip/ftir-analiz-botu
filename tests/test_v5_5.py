@@ -50,10 +50,10 @@ def test_xrd_expanded_library_size_speed_and_accuracy() -> None:
     root = Path(__file__).resolve().parents[1]
     json_path = root / "models" / "xrd_peaks_ref.json"
     assert json_path.exists()
-    assert json_path.stat().st_size < 2 * 1024 * 1024
+    assert json_path.stat().st_size < 3 * 1024 * 1024
 
     phases = load_xrd_phases(root / "models")
-    assert 350 <= len(phases) <= 550
+    assert 1400 <= len(phases) <= 1600
 
     patterns = {
         "ZnO": ([(2.814, 57), (2.603, 44), (2.476, 100), (1.911, 23), (1.625, 32)], "zno_wurtzite", "Oksit"),
@@ -84,8 +84,8 @@ def test_xrd_expanded_library_size_speed_and_accuracy() -> None:
 
 def test_tga_reference_table_and_hints_matching() -> None:
     src_path = Path(__file__).resolve().parents[1] / "src" / "tga_reference.py"
-    assert src_path.stat().st_size < 50 * 1024
-    assert 60 <= len(TGA_REFERENCE_TABLE) <= 90
+    assert src_path.stat().st_size < 100 * 1024
+    assert 100 <= len(TGA_REFERENCE_TABLE) <= 150
 
     # Classic CaCO3 decarbonation around 750 C leaving ~56% CaO residue
     caco3_csv = _synth_tga_csv([(750.0, 14.0, 44.0)], residue_pct=56.0)

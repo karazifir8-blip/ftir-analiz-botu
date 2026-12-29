@@ -169,7 +169,11 @@ def test_xrd_false_positive_suppression_quartz_plus_weak_noise() -> None:
     matches = match_xrd_phases(obs, wavelength_angstrom=1.5406, two_theta_range=(10.0, 75.0), top_k=5)
     assert len(matches) >= 2
     assert "Quartz" in matches[0]["phase_name"]
-    assert matches[0]["score"] - matches[1]["score"] >= 10.0
+    # Note: with 1,500 COD phases, Berlinite (AlPO4, Quartz homeotype) ranks #2 closely;
+    # non-isostructural false-positive cubic noise phases must stay well below Quartz.
+    non_homeotype = [m for m in matches[1:] if "berlinite" not in m["phase_name"].lower()]
+    assert non_homeotype
+    assert matches[0]["score"] - non_homeotype[0]["score"] >= 10.0
 
 
 def test_gzip_middleware_compresses_large_responses() -> None:

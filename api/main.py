@@ -359,6 +359,28 @@ def _format_gemini_error(exc: Exception) -> str:
     return f"{type(exc).__name__}: {clean_msg}"
 
 
+def _is_transient_gemini_error(exc: Exception) -> bool:
+    """Return True for transient 503/429/network errors worth one silent retry."""
+    code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    if code in {429, 500, 502, 503, 504}:
+        return True
+    txt = f"{type(exc).__name__} {getattr(exc, 'status', '')} {exc}".upper()
+    return any(
+        tok in txt
+        for tok in (
+            "503",
+            "429",
+            "UNAVAILABLE",
+            "RESOURCE_EXHAUSTED",
+            "OVERLOADED",
+            "CONNECTION",
+            "REMOTEPROTOCOLERROR",
+            "READTIMEOUT",
+            "TIMEOUT",
+        )
+    )
+
+
 def _call_gemini(
     *,
     system_instruction: str,
@@ -366,7 +388,7 @@ def _call_gemini(
     use_ai: bool = True,
     max_output_tokens: int = 1400,
 ) -> dict[str, Any]:
-    """Shared Gemini caller handling opt-out, missing key, and API failure gracefully."""
+    """Shared Gemini caller handling opt-out, missing key, transient retry, and failure gracefully."""
     if not use_ai:
         return {
             "enabled": False,
@@ -390,15 +412,15 @@ def _call_gemini(
         }
 
     model_name = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
+    deadline = time.monotonic() + GEMINI_TIMEOUT_SECONDS
     executor = ThreadPoolExecutor(max_workers=1)
     try:
         from google import genai
         from google.genai import types
 
         client = genai.Client(api_key=api_key)
-        timeout_ms = int(GEMINI_TIMEOUT_SECONDS * 1000)
 
-        def _invoke() -> Any:
+        def _invoke(rem_ms: int) -> Any:
             return client.models.generate_content(
                 model=model_name,
                 contents=contents,
@@ -406,19 +428,39 @@ def _call_gemini(
                     system_instruction=system_instruction,
                     temperature=0.2,
                     max_output_tokens=max_output_tokens,
-                    http_options=types.HttpOptions(timeout=timeout_ms),
+                    http_options=types.HttpOptions(timeout=rem_ms),
                 ),
             )
 
-        future = executor.submit(_invoke)
-        response = future.result(timeout=GEMINI_TIMEOUT_SECONDS)
-        return {
-            "enabled": True,
-            "status": "ok",
-            "model": model_name,
-            "text": (response.text or "").strip(),
-            "note": None,
-        }
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            remaining = deadline - time.monotonic()
+            if remaining <= 1.0:
+                raise FuturesTimeoutError()
+            rem_ms = max(2000, int(remaining * 1000))
+            try:
+                future = executor.submit(_invoke, rem_ms)
+                response = future.result(timeout=remaining)
+                return {
+                    "enabled": True,
+                    "status": "ok",
+                    "model": model_name,
+                    "text": (response.text or "").strip(),
+                    "note": None,
+                }
+            except FuturesTimeoutError:
+                raise
+            except Exception as exc:
+                last_exc = exc
+                rem_after = deadline - time.monotonic()
+                if attempt == 0 and _is_transient_gemini_error(exc) and rem_after > 5.0:
+                    time.sleep(1.5)
+                    continue
+                raise
+
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError("Gemini yanıtı alınamadı.")
     except FuturesTimeoutError:
         return {
             "enabled": False,
@@ -1163,6 +1205,7 @@ def create_app() -> FastAPI:
         file: UploadFile = File(...),
         sheet_name: str | None = Form(None),
         mode: str = Form("tga"),
+        ramp_segment: int | None = Form(None),
         sample_note: str = Form(""),
         audience_mode: str = Form("student"),
         use_ai: bool = Form(True),
@@ -1176,6 +1219,7 @@ def create_app() -> FastAPI:
             runner_fn=analyze_tga_bytes,
             sheet_name=(sheet_name or "").strip() or None,
             mode=mode,
+            ramp_segment=ramp_segment,
         )
 
     @app.post("/analyze/tga/batch")
