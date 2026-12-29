@@ -566,20 +566,28 @@
         yRange = [Math.min(yMinNum, yMaxNum), Math.max(yMinNum, yMaxNum)];
       }
 
-      const resolvedX = overrides.defaultXTitle || defaultXTitle;
-      const resolvedY = overrides.defaultYTitle || defaultYTitle;
+      const tFn = (s) => (global.LabI18n?.translateString ? global.LabI18n.translateString(s) : s);
+      const rawDefX = overrides.defaultXTitle || defaultXTitle;
+      const rawDefY = overrides.defaultYTitle || defaultYTitle;
+      const resolvedX = tFn(rawDefX);
+      const resolvedY = tFn(rawDefY);
       if (el("xtitle")) el("xtitle").placeholder = resolvedX;
       if (el("ytitle")) el("ytitle").placeholder = resolvedY;
+
+      const userX = state.style.xTitle && state.style.xTitle !== defaultXTitle ? state.style.xTitle : "";
+      const userY = state.style.yTitle && state.style.yTitle !== defaultYTitle ? state.style.yTitle : "";
+      const finalY = userY || resolvedY;
+      const stackedSuffix = global.LabI18n?.isEn?.() ? " (Stacked)" : " (Yığılmış)";
 
       return {
         traces,
         layoutOpts: {
           title: state.style.title || "",
-          xTitle: state.style.xTitle || resolvedX,
+          xTitle: userX || resolvedX,
           yTitle:
             state.style.stacked && visibleList.length > 1
-              ? `${state.style.yTitle || resolvedY} (Yığılmış)`
-              : state.style.yTitle || resolvedY,
+              ? `${finalY}${stackedSuffix}`
+              : finalY,
           fontSize: Number(state.style.fontSize || 12),
           reverseX: state.style.reverseX,
           invertY: state.style.invertY || Boolean(overrides.invertY),

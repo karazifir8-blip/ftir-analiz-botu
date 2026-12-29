@@ -602,6 +602,7 @@
 
     fd.append("sample_note", el(`${pfx}-sample-note`)?.value || "");
     fd.append("audience_mode", app.getSharedAudienceMode());
+    fd.append("lang", global.LabI18n?.getLang?.() || "tr");
     fd.append("use_ai", el(`${pfx}-use-ai`)?.checked ? "true" : "false");
 
     if (modKey === "uvvis") {
@@ -777,9 +778,10 @@
       defY = "Geçirgenlik (%T)";
     }
 
+    const t = (s) => (global.LabI18n?.translateString ? global.LabI18n.translateString(s) : s);
     const { traces, layoutOpts } = studio.buildPlotlyTracesAndLayoutOpts(viewKey, {
-      defaultXTitle: defX,
-      defaultYTitle: defY,
+      defaultXTitle: t(defX),
+      defaultYTitle: t(defY),
       showGrid: st.showGrid,
       pubMode: st.pubMode,
     });
@@ -1531,6 +1533,7 @@
       thesisBtn
     );
 
+    global.LabI18n?.applyToDom?.(el(`${pfx}-results`));
     el(`${pfx}-results`).scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
@@ -1713,6 +1716,7 @@
       thesisBtn
     );
 
+    global.LabI18n?.applyToDom?.(el(`${pfx}-results`));
     el(`${pfx}-results`).scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
@@ -1987,6 +1991,75 @@
     wireModule("tga", "tga");
     wireModule("chromatography", "chrom");
     wireUvvisKineticsUi();
+
+    // 1-Click Universal Sample Data buttons for UV-Vis (Single + 4-pt Kinetics), XRD, TGA, HPLC
+    const sampleBtnMap = [
+      {
+        btnId: "uvvis-try-sample-btn",
+        modKey: "uvvis",
+        loadFiles: async () => {
+          if (state.uvvis.subtab === "batch") {
+            const names = ["0_min.csv", "15_min.csv", "30_min.csv", "60_min.csv"];
+            const arr = [];
+            for (const nm of names) {
+              const r = await fetch(`samples/demo_uvvis_kinetics/${nm}`);
+              if (!r.ok) throw new Error(`Missing sample: ${nm}`);
+              arr.push(new File([await r.blob()], nm, { type: "text/csv" }));
+            }
+            return arr;
+          }
+          const r = await fetch("samples/demo_uvvis_zno_tauc.csv");
+          if (!r.ok) throw new Error("Missing UV-Vis sample");
+          return [new File([await r.blob()], "demo_uvvis_zno_tauc.csv", { type: "text/csv" })];
+        },
+      },
+      {
+        btnId: "xrd-try-sample-btn",
+        modKey: "xrd",
+        loadFiles: async () => {
+          const r = await fetch("samples/demo_xrd_quartz.xy");
+          if (!r.ok) throw new Error("Missing XRD sample");
+          return [new File([await r.blob()], "demo_xrd_quartz.xy", { type: "text/plain" })];
+        },
+      },
+      {
+        btnId: "tga-try-sample-btn",
+        modKey: "tga",
+        loadFiles: async () => {
+          const r = await fetch("samples/demo_tga_polymer_caco3.csv");
+          if (!r.ok) throw new Error("Missing TGA sample");
+          return [new File([await r.blob()], "demo_tga_polymer_caco3.csv", { type: "text/csv" })];
+        },
+      },
+      {
+        btnId: "chrom-try-sample-btn",
+        modKey: "chromatography",
+        loadFiles: async () => {
+          const r = await fetch("samples/demo_hplc_mixture.csv");
+          if (!r.ok) throw new Error("Missing HPLC sample");
+          return [new File([await r.blob()], "demo_hplc_mixture.csv", { type: "text/csv" })];
+        },
+      },
+    ];
+
+    sampleBtnMap.forEach(({ btnId, modKey, loadFiles }) => {
+      el(btnId)?.addEventListener("click", async () => {
+        const pfx = MODULES[modKey].prefix;
+        const errEl = el(`${pfx}-error-banner`);
+        try {
+          const files = await loadFiles();
+          if (el(`${pfx}-use-ai`)) el(`${pfx}-use-ai`).checked = false;
+          setModuleFiles(modKey, files, { replace: true });
+          await runModuleAnalysis(modKey, false);
+          global.LabI18n?.applyToDom?.(el(`module-${modKey}`));
+        } catch (err) {
+          if (errEl) {
+            errEl.textContent = err.message || "Sample load failed.";
+            errEl.classList.remove("hidden");
+          }
+        }
+      });
+    });
 
     el("uvvis-transition")?.addEventListener("change", () => {
       const st = state.uvvis;

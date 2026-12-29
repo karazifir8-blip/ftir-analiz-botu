@@ -168,6 +168,31 @@ AUDIENCE_PROFILES: dict[str, dict[str, str]] = {
     },
 }
 
+AUDIENCE_PROFILES_EN: dict[str, dict[str, str]] = {
+    "student": {
+        "label": "Chemistry / Undergraduate",
+        "instruction": (
+            "Write in clear, instructive lab-report English suitable for an undergraduate chemistry or "
+            "materials student. Explain key functional groups and metrics plainly without overclaiming."
+        ),
+    },
+    "pharmacy": {
+        "label": "Pharmacy / Formulation",
+        "instruction": (
+            "Interpret from a pharmaceutical technology perspective: API–excipient compatibility, "
+            "hydrogen-bonding/polymorphism-related peak shifts, moisture/hydration bands, and formulation integrity."
+        ),
+    },
+    "academic": {
+        "label": "Academic / Paper-Thesis",
+        "instruction": (
+            "Use critical, publication-ready scientific English suitable for a peer-reviewed discussion section. "
+            "Discuss band overlaps (e.g. Silicate–Phosphate), interfacial interactions, library coverage limits, "
+            "and orthogonal characterization requirements."
+        ),
+    },
+}
+
 CLEAN_FORMATTING_RULE = (
     "- BİÇİMLENDİRME KURALI: Asla ham LaTeX kodu ($\\text{C=O}$, $\\Delta\\tilde{\\nu}$, $...$ veya "
     "\\mathrm{...}) ya da ham JSON değişken/alan adı (is_ood, max_cosine_similarity, class_conflict, "
@@ -175,6 +200,15 @@ CLEAN_FORMATTING_RULE = (
     "kimya yazımı (C=O, O–H, N–H, PO₄³⁻, CO₂, Δν̃, cm⁻¹) ve doğal Türkçe ifadeler kullan.\n"
     "- ORAN VE EŞİK YAZIMI: Eşikleri ve oranları yazarken asla '%0.70' veya '%0.58' gibi hatalı "
     "yazım kullanma; tutarlı biçimde ya yüzde olarak '%70' / '%58' ya da ondalık skor olarak '0.70' / '0.58' yaz."
+)
+
+CLEAN_FORMATTING_RULE_EN = (
+    "- FORMATTING RULE: Never output raw LaTeX ($\\text{C=O}$, $\\Delta\\tilde{\\nu}$, $...$, or "
+    "\\mathrm{...}) or raw JSON field names (is_ood, max_cosine_similarity, class_conflict, "
+    "has_conflict, audience_mode, broad_bands, sample_note, etc.). Use clean Unicode chemistry notation "
+    "(C=O, O–H, N–H, PO₄³⁻, CO₂, Δν̃, cm⁻¹) and natural scientific English.\n"
+    "- THRESHOLD FORMATTING: Never write malformed percentages such as '%0.70'; consistently write either "
+    "percentage ('70%') or decimal score ('0.70')."
 )
 
 GEMINI_ANALYZE_SYSTEM_PROMPT = (
@@ -273,6 +307,88 @@ GEMINI_ANALYTICAL_SYSTEM_PROMPT = (
     + CLEAN_FORMATTING_RULE
 )
 
+GEMINI_ANALYZE_SYSTEM_PROMPT_EN = (
+    "You are a senior expert in FTIR spectroscopy, pharmaceutical analysis, polymer chemistry, and chemometrics. "
+    "You receive only a verified analytical summary: exact peak positions (cm⁻¹), 3100–3650 cm⁻¹ broad-band scan, "
+    "machine-learning class predictions, class-conflict flag, top-3 reference library matches, cosine similarity "
+    "confidence score, audience profile, and optional user sample note.\n\n"
+    "TASK: Synthesize all evidence holistically in fluent, rigorous scientific English using exactly these "
+    "5 numbered Markdown headings:\n"
+    "### 1. Overall Assessment (What Does This Spectrum Indicate?)\n"
+    "Combine ML prediction, reference library matches, and peak positions. If a class conflict is present "
+    "(e.g., Silicate vs Phosphate), explain band overlap in the 900–1150 cm⁻¹ region and class imbalance. "
+    "If library similarity is below 70%, explicitly advise caution.\n"
+    "### 2. Target Agreement / Synthesis–Formulation Check\n"
+    "If a sample note was provided, assess whether the spectral evidence matches the expected structure or "
+    "formulation; otherwise summarize the likely material class.\n"
+    "### 3. Key Peaks & Moisture / Residue Check\n"
+    "Summarize major peaks and the 3100–3650 cm⁻¹ broad-band scan (O–H/N–H moisture, hydrogen bonding, alcohol, "
+    "carboxylic acid, or amine/amide). Note CO₂ (~2350 cm⁻¹) or impurity hints. Mark uncertain or ambiguous "
+    "assignments explicitly as 'requires verification'.\n"
+    "### 4. Ready-to-Use Report / Manuscript Summary\n"
+    "Provide a concise 3–4 sentence scientific paragraph tailored to the selected audience mode.\n"
+    "### 5. Recommended Next Step\n"
+    "In 1–2 sentences, suggest orthogonal characterization (e.g., XRD, NMR, UV-Vis, DSC/TGA, SEM-EDS) to "
+    "confirm the structural hypothesis.\n\n"
+    "STRICT SCIENTIFIC HONESTY:\n"
+    "- Never invent citations, DOIs, papers, or wavenumbers absent from the provided summary.\n"
+    "- Rely solely on the provided numerical results, peaks, and broad-band detections.\n"
+    + CLEAN_FORMATTING_RULE_EN
+)
+
+GEMINI_COMPARE_SYSTEM_PROMPT_EN = (
+    "You are a senior expert in FTIR spectroscopy, materials characterization, and pharmaceutical compatibility. "
+    "You receive a summary comparing 2 to 50 spectra: key peaks, ML summaries, pairwise cosine similarity matrix, "
+    "matched peak shifts (Δν̃ cm⁻¹), disappearing bands, and newly emerging bands.\n\n"
+    "TASK: Answer holistically in fluent scientific English:\n"
+    "'Has a blend or composite formed? What do the observed peak shifts, missing bands, and new bands imply for "
+    "API–excipient compatibility or interfacial interactions?'\n\n"
+    "Use exactly these 4 numbered Markdown headings:\n"
+    "### 1. Overall Comparison Finding (Composite / Blend / Compatibility)\n"
+    "### 2. Spectral Similarity & Peak Shift (Δν̃) Analysis\n"
+    "### 3. Chemical Interpretation of Missing & New Bands\n"
+    "### 4. Report-Ready Summary & Recommended Orthogonal Tests\n\n"
+    "STRICT SCIENTIFIC HONESTY:\n"
+    "- Use only the provided wavenumbers, Δν̃ shifts, and cosine similarities.\n"
+    "- Mark ambiguous interaction assignments explicitly as 'requires verification'.\n"
+    "- Do not declare definitive chemical incompatibility from FTIR alone; suggest DSC/TGA or XRD.\n"
+    "- Never invent citations, DOIs, or wavenumbers.\n"
+    + CLEAN_FORMATTING_RULE_EN
+)
+
+GEMINI_CHAT_SYSTEM_PROMPT_EN = (
+    "You are a senior instrumental analysis and chemometrics advisor helping a user interpret their laboratory "
+    "results (FTIR, UV-Vis/Tauc, XRD, TGA/DSC, and HPLC/GC). Reply concisely, clearly, and exclusively in "
+    "scientific English grounded strictly in the provided analysis summary.\n"
+    "RULES:\n"
+    "1. Answer solely from the provided numerical findings (peaks, Tauc Eg, Bragg d-spacing, crystallite size D, "
+    "DTG mass-loss steps, % peak areas, Rs, similarity scores, class predictions, and confidence status).\n"
+    "2. If asked how to write the Discussion section, provide a copy-ready paragraph matching the audience mode.\n"
+    "3. Mark uncertain peak, phase, or interaction assignments explicitly as 'requires verification'.\n"
+    "4. Never invent peaks, citations, papers, or DOIs.\n"
+    + CLEAN_FORMATTING_RULE_EN
+)
+
+GEMINI_ANALYTICAL_SYSTEM_PROMPT_EN = (
+    "You are a senior expert in instrumental analysis and materials characterization. You receive single or "
+    "multi-series (1–50) summaries for UV-Vis (Tauc bandgap, C/C₀ kinetics k, t₁/₂, Beer–Lambert calibration), "
+    "XRD (Bragg d-spacing, Debye–Scherrer crystallite size, crystallinity index, candidate crystal phases), "
+    "TGA/DSC (decomposition steps, T₅%, T₅₀%, residue %, phase transitions), HPLC/GC (% peak area, theoretical "
+    "plates N, resolution Rs, retention-time tracking), or Batch FTIR PCA.\n\n"
+    "TASK: Combine the quantitative evidence with the sample note and audience level in fluent scientific English "
+    "using exactly these 4 numbered Markdown headings:\n"
+    "### 1. Overall Assessment (What Does This Data Show?)\n"
+    "### 2. Target Agreement / Synthesis–Formulation Check\n"
+    "### 3. Key Quantitative Findings\n"
+    "(For any TGA/DSC thermal hint windows, explicitly note 'tentative literature range — requires verification'.)\n"
+    "### 4. Report / Manuscript Summary & Next Step\n"
+    "Write a copy-ready 3–4 sentence summary tailored to the audience mode and recommend 1–2 confirmatory techniques.\n\n"
+    "STRICT SCIENTIFIC HONESTY:\n"
+    "- Never invent peaks, numbers, citations, papers, or DOIs absent from the provided summary.\n"
+    "- Mark uncertain assignments as 'requires verification'.\n"
+    + CLEAN_FORMATTING_RULE_EN
+)
+
 
 class DeconvolveRequest(BaseModel):
     """Payload for regional FTIR curve deconvolution."""
@@ -309,8 +425,20 @@ class ChatRequest(BaseModel):
     analysis_context: dict[str, Any] = Field(default_factory=dict)
     audience_mode: str = "student"
     analysis_type: str = "ftir"
+    lang: str = "tr"
     history: list[ChatTurn] = Field(default_factory=list)
     message: str = Field(..., min_length=1, max_length=4000)
+
+
+def _normalize_lang(lang: str | None) -> str:
+    """Normalize language parameter to 'tr' or 'en' (default 'tr')."""
+    txt = (lang or "tr").strip().lower()
+    return "en" if txt.startswith("en") else "tr"
+
+
+def _get_audience_profile(audience_mode: str, lang: str = "tr") -> dict[str, str]:
+    profiles = AUDIENCE_PROFILES_EN if _normalize_lang(lang) == "en" else AUDIENCE_PROFILES
+    return profiles[audience_mode]
 
 
 def _normalize_audience_mode(mode: str | None) -> str:
@@ -387,15 +515,21 @@ def _call_gemini(
     contents: str,
     use_ai: bool = True,
     max_output_tokens: int = 1400,
+    lang: str = "tr",
 ) -> dict[str, Any]:
     """Shared Gemini caller handling opt-out, missing key, transient retry, and failure gracefully."""
+    is_en = _normalize_lang(lang) == "en"
     if not use_ai:
         return {
             "enabled": False,
             "status": "disabled_by_user",
             "model": None,
             "text": None,
-            "note": "AI yorumlama kullanıcı tarafından kapatıldı; yalnızca ML ve pik analizi gösteriliyor.",
+            "note": (
+                "AI interpretation was disabled by the user; showing quantitative results only."
+                if is_en
+                else "AI yorumlama kullanıcı tarafından kapatıldı; yalnızca ML ve pik analizi gösteriliyor."
+            ),
         }
 
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -406,8 +540,12 @@ def _call_gemini(
             "model": None,
             "text": None,
             "note": (
-                "GEMINI_API_KEY ortam değişkeni tanımlı olmadığı için AI yanıtı üretilmedi; "
-                "ML tahmini, kesin pik listesi ve referans eşleşmeleri tam olarak döndürüldü."
+                "AI commentary is unavailable right now; numerical analysis, peaks, and reference matches are complete."
+                if is_en
+                else (
+                    "GEMINI_API_KEY ortam değişkeni tanımlı olmadığı için AI yanıtı üretilmedi; "
+                    "ML tahmini, kesin pik listesi ve referans eşleşmeleri tam olarak döndürüldü."
+                )
             ),
         }
 
@@ -460,7 +598,7 @@ def _call_gemini(
 
         if last_exc is not None:
             raise last_exc
-        raise RuntimeError("Gemini yanıtı alınamadı.")
+        raise RuntimeError("Gemini response could not be retrieved." if is_en else "Gemini yanıtı alınamadı.")
     except FuturesTimeoutError:
         return {
             "enabled": False,
@@ -468,8 +606,12 @@ def _call_gemini(
             "model": model_name,
             "text": None,
             "note": (
-                f"Gemini AI yanıtı {int(GEMINI_TIMEOUT_SECONDS)} saniye içinde tamamlanamadı "
-                "(zaman aşımı); ML tahmini, grafik ve pik sonuçları hemen döndürüldü."
+                f"AI report did not complete within {int(GEMINI_TIMEOUT_SECONDS)}s (timeout); quantitative results are shown."
+                if is_en
+                else (
+                    f"Gemini AI yanıtı {int(GEMINI_TIMEOUT_SECONDS)} saniye içinde tamamlanamadı "
+                    "(zaman aşımı); ML tahmini, grafik ve pik sonuçları hemen döndürüldü."
+                )
             ),
         }
     except Exception as exc:
@@ -479,7 +621,11 @@ def _call_gemini(
             "status": "api_error",
             "model": model_name,
             "text": None,
-            "note": f"Gemini API hatası ({err_detail}); sayısal sonuçlar korundu.",
+            "note": (
+                f"AI service error ({err_detail}); quantitative results were preserved."
+                if is_en
+                else f"Gemini API hatası ({err_detail}); sayısal sonuçlar korundu."
+            ),
         }
     finally:
         executor.shutdown(wait=False, cancel_futures=True)
@@ -489,14 +635,17 @@ def _build_analyze_grounded_payload(
     analysis: dict[str, Any],
     sample_note: str,
     audience_mode: str,
+    lang: str = "tr",
 ) -> dict[str, Any]:
     """Build compact grounded payload without raw 1,000+ point spectral arrays."""
-    profile = AUDIENCE_PROFILES[audience_mode]
+    norm_lang = _normalize_lang(lang)
+    profile = _get_audience_profile(audience_mode, norm_lang)
     return {
+        "language": norm_lang,
         "audience_mode": audience_mode,
         "audience_label": profile["label"],
         "audience_instruction": profile["instruction"],
-        "sample_note": sample_note.strip() or "Belirtilmedi",
+        "sample_note": sample_note.strip() or ("Not specified" if norm_lang == "en" else "Belirtilmedi"),
         "file_info": {
             "filename": analysis["file_info"]["filename"],
             "format": analysis["file_info"]["format"],
@@ -521,9 +670,11 @@ def _build_compare_grounded_payload(
     comparison: dict[str, Any],
     sample_note: str,
     audience_mode: str,
+    lang: str = "tr",
 ) -> dict[str, Any]:
     """Build compact grounded payload for multi-spectrum comparison without raw arrays."""
-    profile = AUDIENCE_PROFILES[audience_mode]
+    norm_lang = _normalize_lang(lang)
+    profile = _get_audience_profile(audience_mode, norm_lang)
     compact_samples = [
         {
             "index": spec["index"],
@@ -539,10 +690,11 @@ def _build_compare_grounded_payload(
         for spec in comparison["spectra"]
     ]
     return {
+        "language": norm_lang,
         "audience_mode": audience_mode,
         "audience_label": profile["label"],
         "audience_instruction": profile["instruction"],
-        "sample_note": sample_note.strip() or "Belirtilmedi",
+        "sample_note": sample_note.strip() or ("Not specified" if norm_lang == "en" else "Belirtilmedi"),
         "shared_range_cm1": comparison["shared_range_cm1"],
         "samples": compact_samples,
         "cosine_similarity_matrix": comparison["cosine_similarity_matrix"],
@@ -557,28 +709,35 @@ def _interpret_with_gemini(
     sample_note: str,
     audience_mode: str,
     use_ai: bool,
+    lang: str = "tr",
 ) -> dict[str, Any]:
     """Generate holistic 5-section chemical interpretation using grounded peaks only."""
+    norm_lang = _normalize_lang(lang)
+    sys_prompt = GEMINI_ANALYZE_SYSTEM_PROMPT_EN if norm_lang == "en" else GEMINI_ANALYZE_SYSTEM_PROMPT
     if not use_ai or not os.getenv("GEMINI_API_KEY", "").strip():
         return _call_gemini(
-            system_instruction=GEMINI_ANALYZE_SYSTEM_PROMPT,
+            system_instruction=sys_prompt,
             contents="",
             use_ai=use_ai,
+            lang=norm_lang,
         )
 
     grounded_payload = _build_analyze_grounded_payload(
-        analysis, sample_note=sample_note, audience_mode=audience_mode
+        analysis, sample_note=sample_note, audience_mode=audience_mode, lang=norm_lang
     )
-    contents = (
-        "Aşağıdaki doğrulanmış FTIR analiz özetini bütüncül olarak yorumla "
+    prefix = (
+        "Interpret the following verified FTIR analysis summary holistically in scientific English "
+        "using all 5 numbered Markdown headings:\n\n"
+        if norm_lang == "en"
+        else "Aşağıdaki doğrulanmış FTIR analiz özetini bütüncül olarak yorumla "
         "ve istenen 5 numaralı Markdown başlığını eksiksiz kullan:\n\n"
-        + json.dumps(grounded_payload, ensure_ascii=False, indent=2)
     )
     return _call_gemini(
-        system_instruction=GEMINI_ANALYZE_SYSTEM_PROMPT,
-        contents=contents,
+        system_instruction=sys_prompt,
+        contents=prefix + json.dumps(grounded_payload, ensure_ascii=False, indent=2),
         use_ai=use_ai,
         max_output_tokens=1400,
+        lang=norm_lang,
     )
 
 
@@ -587,28 +746,35 @@ def _interpret_compare_with_gemini(
     sample_note: str,
     audience_mode: str,
     use_ai: bool,
+    lang: str = "tr",
 ) -> dict[str, Any]:
     """Generate grounded multi-spectrum comparison interpretation."""
+    norm_lang = _normalize_lang(lang)
+    sys_prompt = GEMINI_COMPARE_SYSTEM_PROMPT_EN if norm_lang == "en" else GEMINI_COMPARE_SYSTEM_PROMPT
     if not use_ai or not os.getenv("GEMINI_API_KEY", "").strip():
         return _call_gemini(
-            system_instruction=GEMINI_COMPARE_SYSTEM_PROMPT,
+            system_instruction=sys_prompt,
             contents="",
             use_ai=use_ai,
+            lang=norm_lang,
         )
 
     grounded_payload = _build_compare_grounded_payload(
-        comparison, sample_note=sample_note, audience_mode=audience_mode
+        comparison, sample_note=sample_note, audience_mode=audience_mode, lang=norm_lang
     )
-    contents = (
-        "Aşağıdaki çoklu FTIR spektrum karşılaştırma özetini kompozit/karışım oluşumu "
+    prefix = (
+        "Interpret the following multi-spectrum FTIR comparison summary in scientific English "
+        "for composite/blend formation and API–excipient compatibility:\n\n"
+        if norm_lang == "en"
+        else "Aşağıdaki çoklu FTIR spektrum karşılaştırma özetini kompozit/karışım oluşumu "
         "ve ilaç–yardımcı madde geçimliliği açısından bütüncül yorumla:\n\n"
-        + json.dumps(grounded_payload, ensure_ascii=False, indent=2)
     )
     return _call_gemini(
-        system_instruction=GEMINI_COMPARE_SYSTEM_PROMPT,
-        contents=contents,
+        system_instruction=sys_prompt,
+        contents=prefix + json.dumps(grounded_payload, ensure_ascii=False, indent=2),
         use_ai=use_ai,
         max_output_tokens=1500,
+        lang=norm_lang,
     )
 
 
@@ -617,48 +783,59 @@ def _interpret_analytical_with_gemini(
     sample_note: str,
     audience_mode: str,
     use_ai: bool,
+    lang: str = "tr",
 ) -> dict[str, Any]:
     """Generate grounded 4-section Gemini interpretation for UV-Vis, XRD, TGA/DSC, or HPLC/GC."""
+    norm_lang = _normalize_lang(lang)
+    sys_prompt = GEMINI_ANALYTICAL_SYSTEM_PROMPT_EN if norm_lang == "en" else GEMINI_ANALYTICAL_SYSTEM_PROMPT
     if not use_ai or not os.getenv("GEMINI_API_KEY", "").strip():
         return _call_gemini(
-            system_instruction=GEMINI_ANALYTICAL_SYSTEM_PROMPT,
+            system_instruction=sys_prompt,
             contents="",
             use_ai=use_ai,
+            lang=norm_lang,
         )
 
-    profile = AUDIENCE_PROFILES[audience_mode]
+    profile = _get_audience_profile(audience_mode, norm_lang)
     compact_context = _sanitize_chat_context(result)
     grounded_payload = {
+        "language": norm_lang,
         "analysis_type": result.get("analysis_type", "analytical"),
         "audience_mode": audience_mode,
         "audience_label": profile["label"],
         "audience_instruction": profile["instruction"],
-        "sample_note": sample_note.strip() or "Belirtilmedi",
+        "sample_note": sample_note.strip() or ("Not specified" if norm_lang == "en" else "Belirtilmedi"),
         "results": compact_context,
     }
-    contents = (
-        "Aşağıdaki doğrulanmış enstrümantal analiz özetini istenen 4 numaralı Markdown başlığıyla "
+    prefix = (
+        "Interpret the following verified instrumental analysis summary holistically in scientific English "
+        "using all 4 numbered Markdown headings:\n\n"
+        if norm_lang == "en"
+        else "Aşağıdaki doğrulanmış enstrümantal analiz özetini istenen 4 numaralı Markdown başlığıyla "
         "bütüncül olarak yorumla:\n\n"
-        + json.dumps(grounded_payload, ensure_ascii=False, indent=2)
     )
     return _call_gemini(
-        system_instruction=GEMINI_ANALYTICAL_SYSTEM_PROMPT,
-        contents=contents,
+        system_instruction=sys_prompt,
+        contents=prefix + json.dumps(grounded_payload, ensure_ascii=False, indent=2),
         use_ai=use_ai,
         max_output_tokens=1300,
+        lang=norm_lang,
     )
 
 
 def _chat_with_gemini(req: ChatRequest, audience_mode: str) -> dict[str, Any]:
     """Answer user follow-up questions strictly grounded in sanitized analysis_context."""
+    norm_lang = _normalize_lang(req.lang)
+    sys_prompt = GEMINI_CHAT_SYSTEM_PROMPT_EN if norm_lang == "en" else GEMINI_CHAT_SYSTEM_PROMPT
     clean_context = _sanitize_chat_context(req.analysis_context)
-    profile = AUDIENCE_PROFILES[audience_mode]
+    profile = _get_audience_profile(audience_mode, norm_lang)
     recent_history = [
         {"role": turn.role, "content": turn.content.strip()}
         for turn in req.history[-10:]
         if turn.content.strip()
     ]
     payload = {
+        "language": norm_lang,
         "analysis_type": (req.analysis_type or "ftir").strip().lower(),
         "audience_mode": audience_mode,
         "audience_label": profile["label"],
@@ -667,21 +844,24 @@ def _chat_with_gemini(req: ChatRequest, audience_mode: str) -> dict[str, Any]:
         "conversation_history": recent_history,
         "user_question": req.message.strip(),
     }
-    contents = (
-        "Aşağıdaki bağlama ve konuşma geçmişine dayanarak kullanıcının son sorusunu yanıtla:\n\n"
-        + json.dumps(payload, ensure_ascii=False, indent=2)
+    prefix = (
+        "Answer the user's latest question in scientific English based strictly on the context and history below:\n\n"
+        if norm_lang == "en"
+        else "Aşağıdaki bağlama ve konuşma geçmişine dayanarak kullanıcının son sorusunu yanıtla:\n\n"
     )
     res = _call_gemini(
-        system_instruction=GEMINI_CHAT_SYSTEM_PROMPT,
-        contents=contents,
+        system_instruction=sys_prompt,
+        contents=prefix + json.dumps(payload, ensure_ascii=False, indent=2),
         use_ai=True,
         max_output_tokens=1100,
+        lang=norm_lang,
     )
     return {
         "enabled": res["enabled"],
         "status": res["status"],
         "model": res["model"],
         "audience_mode": audience_mode,
+        "lang": norm_lang,
         "reply": res["text"],
         "note": res["note"],
     }
@@ -805,6 +985,7 @@ def create_app() -> FastAPI:
         sample_note: str = Form(""),
         use_ai: bool = Form(True),
         audience_mode: str = Form("student"),
+        lang: str = Form("tr"),
         sheet_name: str | None = Form(None),
         peak_sensitivity: str = Form("medium"),
         baseline_method: str = Form("als"),
@@ -815,12 +996,13 @@ def create_app() -> FastAPI:
         search_mode: str = Form("hybrid"),
     ) -> dict[str, Any]:
         normalized_mode = _normalize_audience_mode(audience_mode)
+        normalized_lang = _normalize_lang(lang)
         clean_sheet = (sheet_name or "").strip() or None
         file_bytes = await file.read()
         if len(file_bytes) > MAX_UPLOAD_BYTES:
             raise HTTPException(
                 status_code=413,
-                detail="Dosya boyutu 5 MB sınırını aşıyor.",
+                detail="Dosya boyutu 5 MB sınırını aşıyor." if normalized_lang == "tr" else "File exceeds the 5 MB upload limit.",
             )
         if use_ai:
             rate_limiter.check_and_record(_get_client_ip(request))
@@ -844,12 +1026,14 @@ def create_app() -> FastAPI:
 
         result["sample_note"] = sample_note.strip()
         result["audience_mode"] = normalized_mode
+        result["lang"] = normalized_lang
         result["peak_sensitivity"] = (peak_sensitivity or "medium").strip().lower()
         result["ai_interpretation"] = _interpret_with_gemini(
             result,
             sample_note=sample_note,
             audience_mode=normalized_mode,
             use_ai=use_ai,
+            lang=normalized_lang,
         )
         return result
 
@@ -859,10 +1043,12 @@ def create_app() -> FastAPI:
         files: list[UploadFile] = File(...),
         sample_note: str = Form(""),
         audience_mode: str = Form("student"),
+        lang: str = Form("tr"),
         use_ai: bool = Form(True),
         sheet_names: str = Form(""),
     ) -> dict[str, Any]:
         normalized_mode = _normalize_audience_mode(audience_mode)
+        normalized_lang = _normalize_lang(lang)
         if not (2 <= len(files) <= MAX_BATCH_FILES):
             raise HTTPException(
                 status_code=400,
@@ -883,11 +1069,13 @@ def create_app() -> FastAPI:
 
         result["sample_note"] = sample_note.strip()
         result["audience_mode"] = normalized_mode
+        result["lang"] = normalized_lang
         result["ai_interpretation"] = _interpret_compare_with_gemini(
             result,
             sample_note=sample_note,
             audience_mode=normalized_mode,
             use_ai=use_ai,
+            lang=normalized_lang,
         )
         return result
 
@@ -939,9 +1127,11 @@ def create_app() -> FastAPI:
         audience_mode: str,
         use_ai: bool,
         runner_fn: Any,
+        lang: str = "tr",
         **runner_kwargs: Any,
     ) -> dict[str, Any]:
         normalized_mode = _normalize_audience_mode(audience_mode)
+        normalized_lang = _normalize_lang(lang)
         if not (1 <= len(files) <= MAX_BATCH_FILES):
             raise HTTPException(
                 status_code=400,
@@ -962,11 +1152,13 @@ def create_app() -> FastAPI:
 
         result["sample_note"] = sample_note.strip()
         result["audience_mode"] = normalized_mode
+        result["lang"] = normalized_lang
         result["ai_interpretation"] = _interpret_analytical_with_gemini(
             result,
             sample_note=sample_note,
             audience_mode=normalized_mode,
             use_ai=use_ai,
+            lang=normalized_lang,
         )
         return result
 
@@ -977,9 +1169,11 @@ def create_app() -> FastAPI:
         audience_mode: str,
         use_ai: bool,
         runner_fn: Any,
+        lang: str = "tr",
         **runner_kwargs: Any,
     ) -> dict[str, Any]:
         normalized_mode = _normalize_audience_mode(audience_mode)
+        normalized_lang = _normalize_lang(lang)
         file_bytes = await file.read()
         if len(file_bytes) > MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="Dosya boyutu 5 MB sınırını aşıyor.")
@@ -996,11 +1190,13 @@ def create_app() -> FastAPI:
 
         result["sample_note"] = sample_note.strip()
         result["audience_mode"] = normalized_mode
+        result["lang"] = normalized_lang
         result["ai_interpretation"] = _interpret_analytical_with_gemini(
             result,
             sample_note=sample_note,
             audience_mode=normalized_mode,
             use_ai=use_ai,
+            lang=normalized_lang,
         )
         return result
 
@@ -1067,9 +1263,11 @@ def create_app() -> FastAPI:
         files: list[UploadFile] = File(...),
         sample_note: str = Form(""),
         audience_mode: str = Form("student"),
+        lang: str = Form("tr"),
         use_ai: bool = Form(True),
     ) -> dict[str, Any]:
         normalized_mode = _normalize_audience_mode(audience_mode)
+        normalized_lang = _normalize_lang(lang)
         if not (4 <= len(files) <= MAX_BATCH_FILES):
             raise HTTPException(
                 status_code=400,
@@ -1088,11 +1286,13 @@ def create_app() -> FastAPI:
 
         result["sample_note"] = sample_note.strip()
         result["audience_mode"] = normalized_mode
+        result["lang"] = normalized_lang
         result["ai_interpretation"] = _interpret_analytical_with_gemini(
             result,
             sample_note=sample_note,
             audience_mode=normalized_mode,
             use_ai=use_ai,
+            lang=normalized_lang,
         )
         return result
 
@@ -1104,6 +1304,7 @@ def create_app() -> FastAPI:
         transition_type: str = Form("direct"),
         sample_note: str = Form(""),
         audience_mode: str = Form("student"),
+        lang: str = Form("tr"),
         use_ai: bool = Form(True),
     ) -> dict[str, Any]:
         return await _run_analytical_endpoint(
@@ -1113,6 +1314,7 @@ def create_app() -> FastAPI:
             audience_mode=audience_mode,
             use_ai=use_ai,
             runner_fn=analyze_uvvis_bytes,
+            lang=lang,
             sheet_name=(sheet_name or "").strip() or None,
             transition_type=transition_type,
         )
@@ -1130,6 +1332,7 @@ def create_app() -> FastAPI:
         series_values: str = Form(""),
         sample_note: str = Form(""),
         audience_mode: str = Form("student"),
+        lang: str = Form("tr"),
         use_ai: bool = Form(True),
     ) -> dict[str, Any]:
         parsed_vals = _parse_optional_json_any(series_values)
@@ -1141,6 +1344,7 @@ def create_app() -> FastAPI:
             audience_mode=audience_mode,
             use_ai=use_ai,
             runner_fn=analyze_uvvis_batch_bytes,
+            lang=lang,
             transition_type=transition_type,
             kinetics_mode=kinetics_mode,
             target_wavelength_nm=target_wavelength_nm,
@@ -1159,6 +1363,7 @@ def create_app() -> FastAPI:
         peak_sensitivity: str = Form("medium"),
         sample_note: str = Form(""),
         audience_mode: str = Form("student"),
+        lang: str = Form("tr"),
         use_ai: bool = Form(True),
     ) -> dict[str, Any]:
         return await _run_analytical_endpoint(
@@ -1168,6 +1373,7 @@ def create_app() -> FastAPI:
             audience_mode=audience_mode,
             use_ai=use_ai,
             runner_fn=analyze_xrd_bytes,
+            lang=lang,
             sheet_name=(sheet_name or "").strip() or None,
             anode=anode,
             shape_factor_k=shape_factor_k,
@@ -1184,6 +1390,7 @@ def create_app() -> FastAPI:
         peak_sensitivity: str = Form("medium"),
         sample_note: str = Form(""),
         audience_mode: str = Form("student"),
+        lang: str = Form("tr"),
         use_ai: bool = Form(True),
     ) -> dict[str, Any]:
         return await _run_analytical_batch_endpoint(
@@ -1194,6 +1401,7 @@ def create_app() -> FastAPI:
             audience_mode=audience_mode,
             use_ai=use_ai,
             runner_fn=analyze_xrd_batch_bytes,
+            lang=lang,
             anode=anode,
             shape_factor_k=shape_factor_k,
             peak_sensitivity=peak_sensitivity,
@@ -1208,6 +1416,7 @@ def create_app() -> FastAPI:
         ramp_segment: int | None = Form(None),
         sample_note: str = Form(""),
         audience_mode: str = Form("student"),
+        lang: str = Form("tr"),
         use_ai: bool = Form(True),
     ) -> dict[str, Any]:
         return await _run_analytical_endpoint(
@@ -1217,6 +1426,7 @@ def create_app() -> FastAPI:
             audience_mode=audience_mode,
             use_ai=use_ai,
             runner_fn=analyze_tga_bytes,
+            lang=lang,
             sheet_name=(sheet_name or "").strip() or None,
             mode=mode,
             ramp_segment=ramp_segment,
@@ -1230,6 +1440,7 @@ def create_app() -> FastAPI:
         mode: str = Form("tga"),
         sample_note: str = Form(""),
         audience_mode: str = Form("student"),
+        lang: str = Form("tr"),
         use_ai: bool = Form(True),
     ) -> dict[str, Any]:
         return await _run_analytical_batch_endpoint(
@@ -1240,6 +1451,7 @@ def create_app() -> FastAPI:
             audience_mode=audience_mode,
             use_ai=use_ai,
             runner_fn=analyze_tga_batch_bytes,
+            lang=lang,
             mode=mode,
         )
 
@@ -1251,6 +1463,7 @@ def create_app() -> FastAPI:
         peak_sensitivity: str = Form("medium"),
         sample_note: str = Form(""),
         audience_mode: str = Form("student"),
+        lang: str = Form("tr"),
         use_ai: bool = Form(True),
     ) -> dict[str, Any]:
         return await _run_analytical_endpoint(
@@ -1260,6 +1473,7 @@ def create_app() -> FastAPI:
             audience_mode=audience_mode,
             use_ai=use_ai,
             runner_fn=analyze_chromatography_bytes,
+            lang=lang,
             sheet_name=(sheet_name or "").strip() or None,
             peak_sensitivity=peak_sensitivity,
         )
@@ -1272,6 +1486,7 @@ def create_app() -> FastAPI:
         peak_sensitivity: str = Form("medium"),
         sample_note: str = Form(""),
         audience_mode: str = Form("student"),
+        lang: str = Form("tr"),
         use_ai: bool = Form(True),
     ) -> dict[str, Any]:
         return await _run_analytical_batch_endpoint(
@@ -1282,6 +1497,7 @@ def create_app() -> FastAPI:
             audience_mode=audience_mode,
             use_ai=use_ai,
             runner_fn=analyze_chromatography_batch_bytes,
+            lang=lang,
             peak_sensitivity=peak_sensitivity,
         )
 

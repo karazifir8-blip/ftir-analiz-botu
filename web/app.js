@@ -221,9 +221,24 @@ const chatHistoryByKey = {
 const chatPendingByKey = {};
 
 let cachedRefCount = null;
+let cachedXrdPhaseCount = null;
 let systemIsReady = false;
 let healthRetryCount = 0;
 let healthRetryTimer = null;
+let wakeupStartMs = null;
+let wakeupTickTimer = null;
+
+function _isEn() {
+  return Boolean(window.LabI18n?.isEn?.());
+}
+
+function _langCode() {
+  return window.LabI18n?.getLang?.() || "tr";
+}
+
+function _t(trText, enText) {
+  return _isEn() ? enText : trText;
+}
 
 /* ------------------ Utilities ------------------ */
 function escapeHtml(str) {
@@ -236,14 +251,16 @@ function escapeHtml(str) {
 }
 
 function translateChemClass(cls) {
+  if (window.LabI18n?.getClassLabel) return window.LabI18n.getClassLabel(cls);
   return cls ? CLASS_LABELS_TR[cls] || cls : "-";
 }
 
 function localizeClassMentions(text) {
   let out = String(text ?? "");
-  Object.entries(CLASS_LABELS_TR).forEach(([raw, tr]) => {
-    out = out.replace(new RegExp(`'${raw}'`, "g"), `'${tr}'`);
-    out = out.replace(new RegExp(`\\b${raw}\\b`, "g"), tr);
+  const tbl = _isEn() ? (window.LabI18n?.CLASS_LABELS_EN || CLASS_LABELS_TR) : CLASS_LABELS_TR;
+  Object.entries(tbl).forEach(([raw, lbl]) => {
+    out = out.replace(new RegExp(`'${raw}'`, "g"), `'${lbl}'`);
+    out = out.replace(new RegExp(`\\b${raw}\\b`, "g"), lbl);
   });
   return out;
 }
@@ -373,28 +390,59 @@ try {
 
 function updateReferenceMetadataTexts(refCount) {
   if (!refCount || Number(refCount) <= 0) return;
-  const refFormatted = Number(refCount).toLocaleString("tr-TR");
+  const refFormatted = Number(refCount).toLocaleString(_isEn() ? "en-US" : "tr-TR");
   const heroRefEl = document.getElementById("hero-ref-summary");
   if (heroRefEl) {
-    heroRefEl.textContent = `Spektroskopi & Kemometri Laboratuvarı • ${refFormatted} Açık ATR-FTIR Referansı`;
+    heroRefEl.textContent = _isEn()
+      ? `Spectroscopy & Chemometrics Lab • ${refFormatted} Open ATR-FTIR References`
+      : `Spektroskopi & Kemometri Laboratuvarı • ${refFormatted} Açık ATR-FTIR Referansı`;
   }
   const footerRefEl = document.getElementById("footer-ref-summary");
   if (footerRefEl) {
-    footerRefEl.textContent =
-      `Spektroskopi & Analitik Karakterizasyon Platformu • ${refFormatted} açık erişimli FTIR referansı • ` +
-      "Yüklenen ölçüm verileri oturum dışında saklanmaz.";
+    footerRefEl.textContent = _isEn()
+      ? `Spectroscopy & Analytical Characterization Platform • ${refFormatted} open-access FTIR references • Uploaded files are not stored after your session.`
+      : `Spektroskopi & Analitik Karakterizasyon Platformu • ${refFormatted} açık erişimli FTIR referansı • Yüklenen ölçüm verileri oturum dışında saklanmaz.`;
   }
+  if (cachedXrdPhaseCount) {
+    const badge = document.getElementById("xrd-phases-count-badge");
+    if (badge) {
+      const xf = Number(cachedXrdPhaseCount).toLocaleString(_isEn() ? "en-US" : "tr-TR");
+      badge.textContent = _isEn() ? `${xf} Phases Searched` : `${xf} Faz Taranır`;
+    }
+  }
+}
+
+function _renderWakeupBadgeText() {
+  if (systemIsReady) return;
+  const elapsedSec = wakeupStartMs ? Math.max(0, Math.floor((Date.now() - wakeupStartMs) / 1000)) : 0;
+  apiStatusText.textContent = elapsedSec >= 2
+    ? _t(`Analiz motoru uyanıyor (~30 sn)… (${elapsedSec} sn)`, `Waking up cloud engine (~30s)… (${elapsedSec}s)`)
+    : _t("Analiz motoru uyanıyor (~30 sn)…", "Waking up cloud engine (~30s)…");
 }
 
 function setStatusPreparing() {
   if (systemIsReady) return;
   apiStatusBadge.className = "status-pill status-checking";
-  apiStatusText.textContent = "Analiz Motoru Hazırlanıyor...";
+  if (!wakeupStartMs) wakeupStartMs = Date.now();
+  _renderWakeupBadgeText();
+  if (!wakeupTickTimer) {
+    wakeupTickTimer = setInterval(() => {
+      if (systemIsReady) {
+        clearInterval(wakeupTickTimer);
+        wakeupTickTimer = null;
+        return;
+      }
+      _renderWakeupBadgeText();
+    }, 1000);
+  }
 }
 
 function setStatusReconnecting() {
   apiStatusBadge.className = "status-pill status-checking";
-  apiStatusText.textContent = "Analiz motoru hazırlanıyor, bağlantı yeniden deneniyor...";
+  apiStatusText.textContent = _t(
+    "Analiz motoru hazırlanıyor, bağlantı yeniden deneniyor...",
+    "Preparing analysis engine, retrying connection..."
+  );
 }
 
 function isTransientNetworkError(err) {
@@ -502,14 +550,21 @@ function setStatusReady(refCount) {
     clearTimeout(healthRetryTimer);
     healthRetryTimer = null;
   }
+  if (wakeupTickTimer) {
+    clearInterval(wakeupTickTimer);
+    wakeupTickTimer = null;
+  }
+  wakeupStartMs = null;
   if (refCount) cachedRefCount = Number(refCount);
   apiStatusBadge.className = "status-pill status-ok";
   if (cachedRefCount && cachedRefCount > 0) {
-    const refFormatted = cachedRefCount.toLocaleString("tr-TR");
-    apiStatusText.textContent = `Sistem Hazır • ${refFormatted} Referans`;
+    const refFormatted = cachedRefCount.toLocaleString(_isEn() ? "en-US" : "tr-TR");
+    apiStatusText.textContent = _isEn()
+      ? `System Ready • ${refFormatted} Refs`
+      : `Sistem Hazır • ${refFormatted} Referans`;
     updateReferenceMetadataTexts(cachedRefCount);
   } else {
-    apiStatusText.textContent = "Sistem Hazır";
+    apiStatusText.textContent = _t("Sistem Hazır", "System Ready");
   }
 }
 
@@ -582,8 +637,12 @@ async function checkApiHealth(silentRetry = false) {
     const data = await resp.json();
     setStatusReady(data.n_reference_spectra);
     if (data.n_xrd_reference_phases) {
+      cachedXrdPhaseCount = Number(data.n_xrd_reference_phases);
       const badge = document.getElementById("xrd-phases-count-badge");
-      if (badge) badge.textContent = `${Number(data.n_xrd_reference_phases).toLocaleString("tr-TR")} Faz Taranır`;
+      if (badge) {
+        const xf = cachedXrdPhaseCount.toLocaleString(_isEn() ? "en-US" : "tr-TR");
+        badge.textContent = _isEn() ? `${xf} Phases Searched` : `${xf} Faz Taranır`;
+      }
     }
   } catch {
     if (!systemIsReady) {
@@ -639,9 +698,28 @@ function startStepper(stepperEl) {
     const lbl = s.querySelector("span:last-child");
     if (lbl && s.dataset.origLabel) lbl.textContent = s.dataset.origLabel;
     else if (lbl && !s.dataset.origLabel) s.dataset.origLabel = lbl.textContent;
+    if (lbl && _isEn() && window.LabI18n?.translateString) {
+      lbl.textContent = window.LabI18n.translateString(s.dataset.origLabel || lbl.textContent);
+    }
     s.classList.toggle("active", idx === 0);
     s.classList.remove("done");
   });
+  // Calm cold-start notice when free cloud server is still waking from idle
+  let wakeNote = stepperEl.querySelector(".coldstart-hint");
+  if (!systemIsReady) {
+    if (!wakeNote) {
+      wakeNote = document.createElement("div");
+      wakeNote.className = "coldstart-hint";
+      stepperEl.appendChild(wakeNote);
+    }
+    wakeNote.textContent = _t(
+      "Ücretsiz bulut sunucu uyku modundan uyanıyor — ilk istek ~30–40 sn sürebilir.",
+      "Free cloud server is waking up from idle — the first request may take ~30–40s."
+    );
+    wakeNote.classList.remove("hidden");
+  } else if (wakeNote) {
+    wakeNote.classList.add("hidden");
+  }
   const t1 = setTimeout(() => {
     if (steps[0]) {
       steps[0].classList.remove("active");
@@ -933,6 +1011,7 @@ async function runAnalysis() {
     formData.append("sheet_name", singleSheetSelect.value);
   }
   formData.append("use_ai", useAiCheckbox.checked ? "true" : "false");
+  formData.append("lang", _langCode());
 
   try {
     const resp = await fetchWithTimeout(
@@ -982,8 +1061,9 @@ function buildIrRegionDecorations(wnArr, showRegions, theme) {
   const maxW = Math.max(...wnArr);
   const shapes = [];
   const annotations = [];
+  const regions = window.LabI18n?.getIrRegions ? window.LabI18n.getIrRegions() : IR_REGIONS;
 
-  IR_REGIONS.forEach((reg) => {
+  regions.forEach((reg) => {
     const lo = Math.max(minW, reg.x0);
     const hi = Math.min(maxW, reg.x1);
     if (hi - lo < 40) return;
@@ -1745,6 +1825,7 @@ function renderResults(data) {
   document.getElementById("ood-content").innerHTML = renderConfidenceGauge(data.ood);
 
   renderMatchesTable(data);
+  window.LabI18n?.applyToDom?.(resultsSection);
 
   if (peaksFilterInput) peaksFilterInput.value = "";
   renderPeaksTable(data.peaks);
@@ -1993,6 +2074,7 @@ async function runComparison(preserveStyles = false) {
   formData.append("sample_note", compareSampleNoteInput.value || "");
   formData.append("audience_mode", compareAudienceSelect.value || "student");
   formData.append("use_ai", compareUseAiCheckbox.checked ? "true" : "false");
+  formData.append("lang", _langCode());
 
   try {
     const resp = await fetchWithTimeout(
@@ -2362,7 +2444,9 @@ function buildCompactChatContext() {
 
 function renderQuickPrompts() {
   if (!quickPromptsContainer) return;
-  const list = QUICK_PROMPTS_BY_MODULE[activeModule] || QUICK_PROMPTS_BY_MODULE.ftir;
+  const list = window.LabI18n?.getQuickPrompts
+    ? window.LabI18n.getQuickPrompts(activeModule)
+    : QUICK_PROMPTS_BY_MODULE[activeModule] || QUICK_PROMPTS_BY_MODULE.ftir;
   quickPromptsContainer.innerHTML = list
     .map((q) => `<button type="button" class="quick-prompt-btn" data-prompt="${escapeHtml(q)}">${escapeHtml(q)}</button>`)
     .join("");
@@ -2460,6 +2544,7 @@ async function sendChatMessage(questionText) {
         analysis_context: compactContext,
         analysis_type: modForChat,
         audience_mode: audienceSelect.value || "student",
+        lang: _langCode(),
         history: priorHistory,
         message: trimmed,
       }),
@@ -2561,6 +2646,50 @@ window.LabApp = {
 
 window.LabCustomLibrary?.setOnLibraryChange?.(() => {
   if (lastResult) renderMatchesTable(lastResult);
+});
+
+// 1-Click Universal Sample Data button for FTIR (PET film)
+document.getElementById("ftir-try-sample-btn")?.addEventListener("click", async () => {
+  try {
+    const resp = await fetch("samples/demo_ftir_pet_film.csv");
+    if (!resp.ok) throw new Error(_t("Örnek dosya yüklenemedi.", "Failed to load sample file."));
+    const blob = await resp.blob();
+    const demoFile = new File([blob], "demo_ftir_pet_film.csv", { type: "text/csv" });
+    setSelectedFile(demoFile);
+    if (sampleNoteInput && !sampleNoteInput.value.trim()) {
+      sampleNoteInput.value = _t("Polimer film (PET örnek veri)", "Polymer film (PET demo sample)");
+    }
+    if (useAiCheckbox) useAiCheckbox.checked = false;
+    await runAnalysis();
+  } catch (err) {
+    if (errorBanner) {
+      errorBanner.textContent = err.message || _t("Örnek veri başlatılamadı.", "Could not load sample data.");
+      errorBanner.classList.remove("hidden");
+    }
+  }
+});
+
+// React live when user toggles TR | EN
+window.LabI18n?.onLangChange?.(() => {
+  if (systemIsReady) {
+    setStatusReady(cachedRefCount);
+  } else {
+    _renderWakeupBadgeText();
+  }
+  updateReferenceMetadataTexts(cachedRefCount);
+  renderQuickPrompts();
+  if (lastResult) {
+    renderSpectrumPlot(lastResult);
+    renderMatchesTable(lastResult);
+  }
+  if (lastCompareResult) renderComparePlot(lastCompareResult);
+  if (activeMirrorRef && lastResult) renderCurrentMirrorPlot();
+  if (window.LabWorkbench) {
+    window.LabWorkbench.redrawSingleTools?.();
+    window.LabWorkbench.redrawBatchPca?.();
+  }
+  if (window.LabAnalytical) window.LabAnalytical.redrawAll();
+  window.LabI18n?.applyToDom?.(document.body);
 });
 
 checkApiHealth(false);

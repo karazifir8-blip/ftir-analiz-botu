@@ -265,13 +265,14 @@
     const rNorm = normalizePeakMax(refY);
     const rPlot = mode === "mirror" ? rNorm.map((v) => -v) : rNorm;
 
+    const isEn = Boolean(global.LabI18n?.isEn?.());
     const traces = [
       {
         x: userWn,
         y: uNorm,
         type: "scatter",
         mode: "lines",
-        name: `${userLabel} (Üst)`,
+        name: `${userLabel} (${isEn ? "Top" : "Üst"})`,
         line: { color: pal.primaryLine, width: pubMode ? 2.3 : 2.1 },
       },
       {
@@ -279,7 +280,7 @@
         y: rPlot,
         type: "scatter",
         mode: "lines",
-        name: `${refLabel} (${mode === "mirror" ? "Ayna" : "Referans"})`,
+        name: `${refLabel} (${mode === "mirror" ? (isEn ? "Mirror" : "Ayna") : (isEn ? "Reference" : "Referans")})`,
         line: { color: pal.peakColor, width: pubMode ? 2.1 : 1.9, dash: mode === "overlay" ? "dash" : "solid" },
       },
     ];
@@ -301,8 +302,15 @@
         : [];
 
     const layout = buildLayout({
-      xTitle: "Dalga Sayısı (cm⁻¹)",
-      yTitle: mode === "mirror" ? "Normalize Şiddet (Üst: Numune | Alt: Referans)" : "Normalize Şiddet (0–1)",
+      xTitle: isEn ? "Wavenumber (cm⁻¹)" : "Dalga Sayısı (cm⁻¹)",
+      yTitle:
+        mode === "mirror"
+          ? isEn
+            ? "Normalized Intensity (Top: Sample | Bottom: Reference)"
+            : "Normalize Şiddet (Üst: Numune | Alt: Referans)"
+          : isEn
+            ? "Normalized Intensity (0–1)"
+            : "Normalize Şiddet (0–1)",
       reverseX: true,
       invertY: false,
       showGrid,

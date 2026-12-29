@@ -639,6 +639,7 @@
     fd.append("sample_note", el("batch-sample-note")?.value || "");
     fd.append("audience_mode", app.getSharedAudienceMode?.() || "student");
     fd.append("use_ai", el("batch-use-ai")?.checked ? "true" : "false");
+    fd.append("lang", global.LabI18n?.getLang?.() || "tr");
 
     try {
       const resp = await app.fetchWithTimeout(
