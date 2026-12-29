@@ -1122,7 +1122,7 @@ function buildNonOverlappingPeakTraces(peaks, peakYField, markerTextPos, theme) 
       y: topMarkers.map((p) => p[peakYField]),
       type: "scatter",
       mode: "markers+text",
-      name: "Tespit Edilen Pikler",
+      name: _t("Tespit Edilen Pikler", "Detected Peaks"),
       text: topMarkers.map((p) => (labeledSet.has(p.wavenumber_cm1) ? `${p.wavenumber_cm1}` : "")),
       textposition: markerTextPos,
       textfont: { size: 10.5, color: theme.peakTextColor },
@@ -1225,23 +1225,23 @@ function renderSpectrumPlot(data) {
   if (!data) return;
 
   let wn = data.spectrum.wavenumbers_cm1;
-  let yTitle = "ALS Düzeltilmiş Absorbans";
+  let yTitle = _t("ALS Düzeltilmiş Absorbans", "ALS-Corrected Absorbance");
   let peakYField = "intensity_als";
   let defaultPos = "top center";
 
   if (currentView === "raw") {
-    yTitle = "Ham Absorbans";
+    yTitle = _t("Ham Absorbans", "Raw Absorbance");
     peakYField = "intensity_raw";
   } else if (currentView === "transmittance") {
-    yTitle = "Ham Geçirgenlik (%T)";
+    yTitle = _t("Ham Geçirgenlik (%T)", "Raw Transmittance (%T)");
     peakYField = "intensity_transmittance_pct";
     defaultPos = "bottom center";
   } else if (currentView === "snv") {
     wn = data.spectrum.grid_wavenumbers_cm1 || wn;
-    yTitle = "ALS + SNV (Normalize)";
+    yTitle = _t("ALS + SNV (Normalize)", "ALS + SNV (Normalized)");
     peakYField = null;
   } else if (currentView === "second_derivative") {
-    yTitle = "2. Türev (d²A / dν̃²)";
+    yTitle = _t("2. Türev (d²A / dν̃²)", "2nd Derivative (d²A / dν̃²)");
     peakYField = null;
   }
 
@@ -2517,6 +2517,7 @@ function refreshChatVisibility() {
     chatContextBadge.textContent = `Bağlam: ${activeModule.toUpperCase()} — ${labelPart}`;
   }
   renderChatMessages();
+  window.LabI18n?.applyToDom?.(chatCard);
 }
 
 async function sendChatMessage(questionText) {
@@ -2583,6 +2584,7 @@ chatClearBtn.addEventListener("click", () => {
   chatPendingByKey[key] = false;
   chatErrorBanner.classList.add("hidden");
   renderChatMessages();
+  window.LabI18n?.applyToDom?.(chatCard);
 });
 
 /* ------------------ Export & Print ------------------ */

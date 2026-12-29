@@ -452,6 +452,115 @@
       "Pick a quick question above or ask anything about the active analysis result.",
     "Analitik Asistan": "Analytical Assistant",
     "Kopyala": "Copy",
+
+    // v6.1 Polish: Exact Title-Case KPIs, Sections, Plot Axes, Table Headers & Tooltips
+    "Tahmini Kimyasal Aile": "Predicted Chemical Family",
+    "Referans Güven Skoru": "Reference Confidence",
+    "Tespit Edilen Pik": "Detected Peaks",
+    "Tespit Edilen Pikler": "Detected Peaks",
+    "Sinyal Kalitesi (SNR)": "Signal Quality (SNR)",
+    "Nem / CO₂ Kontrolü": "Moisture / CO₂ Check",
+    "Belirgin O–H veya CO₂ girişimi yok": "No significant O–H or CO₂ interference",
+    "Analiz için hazır": "Ready for analysis",
+    "ALS Düzeltilmiş Absorbans": "ALS-Corrected Absorbance",
+    "Ham Geçirgenlik (%T)": "Raw Transmittance (%T)",
+    "ALS + SNV (Normalize)": "ALS + SNV (Normalized)",
+    "2. Türev (d²A / dν̃²)": "2nd Derivative (d²A / dν̃²)",
+    "2θ (Derece)": "2θ (deg)",
+    "Şiddet (a.u.)": "Intensity (a.u.)",
+    "Foton Enerjisi hν (eV)": "Photon Energy hν (eV)",
+    "(αhν)² (Doğrudan Geçiş)": "(αhν)² (Direct Transition)",
+    "(αhν)¹/² (Dolaylı Geçiş)": "(αhν)¹/² (Indirect Transition)",
+    "Kalan Kütle (%)": "Remaining Mass (%)",
+    "Isı Akışı (mW veya a.u.)": "Heat Flow (mW or a.u.)",
+    "Alıkonma Süresi Rt (dk)": "Retention Time Rt (min)",
+    "Dedektör Sinyali (mAU / a.u.)": "Detector Signal (mAU / a.u.)",
+    "İleri Spektroskopi Araçları": "Advanced Spectroscopy Tools",
+    "3. Yapay Zeka Sınıf Tahmini": "3. AI Class Prediction",
+    "4. Referans Eşleşme Güveni": "4. Reference Match Confidence",
+    "5. En Yakın 3 Referans Kütüphanesi Eşleşmesi": "5. Top 3 Reference Library Matches",
+    "6. Tespit Edilen Kesin Pikler & Geniş Bantlar": "6. Detected Peaks & Broad Bands",
+    "7. Yapay Zeka Raporu": "7. AI Interpretation Report",
+    "Referans Adı": "Reference Name",
+    "Ölçüm Tekniği": "Measurement Technique",
+    "Kimyasal Bilgi": "Chemical Info",
+    "Grafikte Kıyasla": "Mirror Compare",
+    "ALS Şiddet": "ALS Intensity",
+    "Ham Şiddet": "Raw Intensity",
+    "Düz": "Solid",
+    "Kesikli": "Dashed",
+    "Noktalı": "Dotted",
+    "Gizle": "Hide",
+    "Sil": "Delete",
+    "Göster": "Show",
+    "Oto": "Auto",
+    "Örn: Numune Karşılaştırma Grafiği": "e.g., Sample Comparison Plot",
+    "Örn: Sentez Ürün #4": "e.g., Synthesis Product #4",
+    "Örn: Kurutulmuş film, ATR kristal...": "e.g., Dried film, ATR crystal...",
+    "Numune / Faz Notu (Opsiyonel)": "Sample / Phase Note (Optional)",
+    "X-Işını Anodu (λ)": "X-Ray Anode (λ)",
+    "Scherrer Sabiti (K)": "Scherrer Constant (K)",
+    "Düşük": "Low",
+    "Dengeli": "Balanced",
+    "Yüksek": "High",
+    "Ort. Kristalit Boyutu (D)": "Mean Crystallite Size (D)",
+    "Kristallik İndeksi": "Crystallinity Index",
+    "En Güçlü Pik (2θ)": "Strongest Peak (2θ)",
+    "Radyasyon Kaynağı": "Radiation Source",
+    "3. Bragg Pikleri & Kristalit Boyutları": "3. Bragg Peaks & Crystallite Sizes",
+    "Düz. Şiddet": "Corr. Intensity",
+    "Bağıl %": "Rel. %",
+    "Kristalit D (nm)": "Crystallite D (nm)",
+    "4. Aday Kristal Fazlar (Search-Match)": "4. Candidate Crystal Phases (Search-Match)",
+    "Faz": "Phase",
+    "Sistem": "System",
+    "Skor": "Score",
+    "Eşleşme": "Matches",
+    "Grafik": "Plot",
+    "Silikat": "Silicate",
+    "Oksit": "Oxide",
+    "Karbonat": "Carbonate",
+    "Sülfat": "Sulfate",
+    "Fosfat / Arsenat": "Phosphate / Arsenate",
+    "Sülfür": "Sulfide",
+    "Halojenür": "Halide",
+    "Metal / Element": "Metal / Element",
+    "Hidroksit / Hidrat": "Hydroxide / Hydrate",
+    "Karbon / Nitrür / MOF": "Carbon / Nitride / MOF",
+    "Polimer": "Polymer",
+    "Numune / Boya / Yarı İletken Notu (Opsiyonel)": "Sample / Dye / Semiconductor Note (Optional)",
+    "Doğrudan Geçiş (n = 2)": "Direct Transition (n = 2)",
+    "Dolaylı Geçiş (n = 0.5)": "Indirect Transition (n = 0.5)",
+    "Optik Bant Aralığı (Eg)": "Optical Bandgap (Eg)",
+    "Baskın Soğurma (λmax)": "Dominant Absorption (λmax)",
+    "Dolaylı Eg": "Indirect Eg",
+    "Doğrudan Eg": "Direct Eg",
+    "Doğrusal Tauc Uyum": "Linear Tauc Fit",
+    "% Geçirgenlik": "% Transmittance",
+    "3. Soğurma Pikleri (λmax)": "3. Absorption Peaks (λmax)",
+    "5. Yapay Zeka Raporu": "5. AI Interpretation Report",
+    "4. Yapay Zeka Raporu": "4. AI Interpretation Report",
+    "Çok Güçlü": "Very Strong",
+    "Güçlü": "Strong",
+    "Orta": "Medium",
+    "Zayıf": "Weak",
+    "Geniş": "Broad",
+    "Kapalı": "Off",
+    "FTIR Analiz Modu": "FTIR Analysis Mode",
+    "FTIR spektrum dosyası yükle": "Upload FTIR spectrum file",
+    "Bu analiz sonucuyla ilgili sorunuzu yazın...": "Ask a question about this analysis result...",
+    "Aromatik / C=C gerilmesi": "Aromatic / C=C stretch",
+    "Karbonil C=O gerilmesi": "Carbonyl C=O stretch",
+    "Ester / C–O / C–N gerilmesi": "Ester / C–O / C–N stretch",
+    "Parmak izi bölgesi": "Fingerprint region",
+    "Alifatik C–H gerilmesi": "Aliphatic C–H stretch",
+    "O–H / N–H gerilmesi": "O–H / N–H stretch",
+    "C–O gerilmesi": "C–O stretch",
+    "Aromatik C–H eğilmesi": "Aromatic C–H bending",
+    "C=C / C=O / Aromatik": "C=C / C=O / Aromatic",
+    "C–H eğilmesi": "C–H bending",
+    "C–O / C–N / P–O / Si–O": "C–O / C–N / P–O / Si–O",
+    "Metal–Oksijen / Kafes titreşimi": "Metal–Oxygen / Lattice vibration",
   };
 
   function detectInitialLang() {
@@ -497,6 +606,20 @@
     let out = core;
     out = out.replace(/^Desteklenen:\s*/i, "Supported: ");
     out = out.replace(/^Bağlam:\s*/i, "Context: ");
+    out = out.replace(/^Kapalı\s*·\s*/i, "Off · ");
+    out = out.replace(/^Seriler\s*\((\d+)\)$/, "Series ($1)");
+    out = out.replace(/\((\d+)\s*pik\)/i, "($1 peaks)");
+    out = out.replace(/^Algılanan Y:\s*/i, "Detected Y: ");
+    out = out.replace(/→\s*Absorbansa çevrildi/, "→ converted to Absorbance");
+    out = out.replace(/^Maks\.\s*Abs:/, "Max Abs:");
+    out = out.replace(/^Dolaylı Eg:/, "Indirect Eg:");
+    out = out.replace(/^Doğrudan Eg:/, "Direct Eg:");
+    out = out.replace(/^Doğrusal Teğet/, "Linear Tangent");
+    out = out.replace(/^Çok Güçlü$/, "Very Strong");
+    out = out.replace(/^Güçlü$/, "Strong");
+    out = out.replace(/^Orta$/, "Medium");
+    out = out.replace(/^Zayıf$/, "Weak");
+    out = out.replace(/^Geniş$/, "Broad");
     out = out.replace(/^(\d+(?:\.\d+)?)\s*Faz Taranır$/, "$1 Phases Searched");
     out = out.replace(/^(\d+(?:\.\d+)?)\s*Referans Madde Taranır$/, "$1 Reference Materials");
     out = out.replace(/^Referans Eşleşmesi:\s*/i, "Reference Match: ");
